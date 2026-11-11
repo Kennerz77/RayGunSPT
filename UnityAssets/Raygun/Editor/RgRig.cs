@@ -1,7 +1,7 @@
 ﻿using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Raygun.CodFormats;
+using Raygun.ModelFormats;
 using UnityEngine;
 
 namespace Raygun.Editor
@@ -9,13 +9,13 @@ namespace Raygun.Editor
     /// <summary>Paths and conversions shared by the importer, the retarget and the controller builder.</summary>
     public static class RgPaths
     {
-        // Only the arms rig comes from here: the BO1 arms-rig port (am_t5_thundergun: CoD's standard
+        // Only the arms rig comes from here: the the original arms-rig port (am_t5_thundergun: the original game's standard
         // viewmodel arm bones, the hierarchy above the arms that Greyhound's SEAnims leave out)
         public const string PortRoot = @"C:\Git\2_References\t5_thundergun 2\t5_thundergun";
         public static readonly string ModelDir = Directory.GetFiles(PortRoot + @"\model_export", "am_t5_thundergun.xmodel_bin",
             SearchOption.AllDirectories).Select(f => Path.GetDirectoryName(f)).FirstOrDefault();
-        // BO3's Ray Gun sounds, pulled from the game's sound banks by C:\Git\99_Tools\bo3_sab_extract.py
-        public static string Bo3SoundDir => Path.GetFullPath(Path.Combine(Application.dataPath, "../../sounds_bo3"));
+        // The original's Ray Gun sounds, pulled from the game's sound banks by our sound bank extractor
+        public static string SourceSoundDir => Path.GetFullPath(Path.Combine(Application.dataPath, "../../sounds_source"));
 
         public const string Root = "Assets/Raygun";
         public const string Generated = Root + "/Generated";
@@ -53,7 +53,7 @@ namespace Raygun.Editor
     }
 
     /// <summary>
-    /// CoD space (right-handed, Z up, X forward, Y left, inches) to Unity prefab space (left-handed, Y up, Z forward,
+    /// The original game space (right-handed, Z up, X forward, Y left, inches) to Unity prefab space (left-handed, Y up, Z forward,
     /// metres). The mapping mirrors one axis; a bone's rotation is built from its mapped Y and Z axes so its X axis
     /// still maps to the mapped X (the proof: for a mirror M, Ma × Mb = −M(a × b)).
     /// </summary>
@@ -61,9 +61,9 @@ namespace Raygun.Editor
     {
         public const float Scale = 0.0254f;
 
-        public static Vector3 Dir(CodVec v) => new Vector3(-v.Y, v.Z, v.X);
-        public static Vector3 Pos(CodVec v) => Dir(v) * Scale;
-        public static Quaternion Rot(CodPose p) => Quaternion.LookRotation(-Dir(p.AxisZ), Dir(p.AxisY));
+        public static Vector3 Dir(SrcVec v) => new Vector3(-v.Y, v.Z, v.X);
+        public static Vector3 Pos(SrcVec v) => Dir(v) * Scale;
+        public static Quaternion Rot(SrcPose p) => Quaternion.LookRotation(-Dir(p.AxisZ), Dir(p.AxisY));
 
         /// <summary>The swing-free part of <paramref name="q"/> about <paramref name="axis"/> (unit).</summary>
         public static Quaternion Twist(Quaternion q, Vector3 axis)

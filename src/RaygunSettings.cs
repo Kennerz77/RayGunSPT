@@ -21,23 +21,30 @@ namespace Raygun
         // The menu character's hold: the gun hung off the right hand, moved and turned about it (RaygunFit)
         public static readonly Fixed<bool> MenuLeftHand = new Fixed<bool>(false), MenuLeftPlaced = new Fixed<bool>(true);
 
-        // Aiming: shots leave for the screen centre (through the ring sight when aiming); the eye looks through the rear hoop
-        public static readonly Fixed<bool> AimAtCentre = new Fixed<bool>(true), AimThroughSight = new Fixed<bool>(true), AimThroughHoop = new Fixed<bool>(true);
+        // Aiming: shots leave for the screen centre, aimed or not; the eye looks through the rear hoop. (Through the ring
+        // sight when aiming sent aimed shots below the screen centre, the sight sitting a touch low: user, 2026-11-09)
+        public static readonly Fixed<bool> AimAtCentre = new Fixed<bool>(true), AimThroughSight = new Fixed<bool>(false), AimThroughHoop = new Fixed<bool>(true);
         public static readonly Fixed<float> HoopUp = new Fixed<float>(0f);
         public static readonly Fixed<float> SightShotRight = new Fixed<float>(0f), SightShotUp = new Fixed<float>(0f);
 
-        public static ConfigEntry<float> ShotVolume, FoleyVolume, ImpactVolume, PickupVolume, PurchaseVolume, WallBuyVolume, DenyVolume;
+        public static ConfigEntry<float> ShotVolume, FoleyVolume, ImpactVolume, PickupVolume, PurchaseVolume, WallBuyVolume, DenyVolume, ImpactSize, GunBrightness;
 
         public static void Bind(ConfigFile config)
         {
             const string audio = "Volume";
-            ShotVolume = config.Bind(audio, "Shot", 1f, Volume("The Ray Gun's shot."));
-            FoleyVolume = config.Bind(audio, "Reload and handling", 1f, Volume("Drawing, reloading, the cells going in and out, the dry click."));
-            ImpactVolume = config.Bind(audio, "Bolt impact", 1f, Volume("The burst where a bolt lands."));
-            PickupVolume = config.Bind(audio, "Pickup", 0.8f, Volume("BO3's pickup sound when you take the Ray Gun off the ground."));
-            PurchaseVolume = config.Bind(audio, "Purchase", 0.8f, Volume("BO3's \"cha-ching\" when you buy from the wall or the ammo box."));
+            ShotVolume = config.Bind(audio, "Shot", 0.3f, Volume("The Ray Gun's shot."));
+            FoleyVolume = config.Bind(audio, "Reload and handling", 0.803f, Volume("Drawing, reloading, the cells going in and out, the dry click."));
+            ImpactVolume = config.Bind(audio, "Bolt impact", 0.803f, Volume("The burst where a bolt lands."));
+            PickupVolume = config.Bind(audio, "Pickup", 0.453f, Volume("The pickup sound when you take the Ray Gun off the ground."));
+            PurchaseVolume = config.Bind(audio, "Purchase", 0.8f, Volume("The \"cha-ching\" when you buy from the wall or the ammo box."));
             WallBuyVolume = config.Bind(audio, "Wall buy", 0.8f, Volume("The sound of the gun coming out of the chalk wall."));
-            DenyVolume = config.Bind(audio, "Deny", 0.8f, Volume("BO3's buzz when a purchase is refused (not enough money, no room)."));
+            DenyVolume = config.Bind(audio, "Deny", 0.8f, Volume("The buzz when a purchase is refused (not enough money, no room)."));
+            ImpactSize = config.Bind("Look", "Impact size", 0.45f, new ConfigDescription(
+                "How big the green burst is where a bolt lands (1: as built, which filled the screen up close).", new AcceptableValueRange<float>(0.1f, 1.5f)));
+            GunBrightness = config.Bind("Look", "Gun brightness", 1.35f, new ConfigDescription(
+                "How bright the Ray Gun's body looks in your hands (1: as built, which reads very dark in dim places).", new AcceptableValueRange<float>(0.5f, 2.5f)));
+RaygunLook.Bind(config);
+            RaygunThirdPersonHand.Bind(config);
             RaygunFit.Bind(config);
             DropOldEntries(config);
         }

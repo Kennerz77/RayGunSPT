@@ -72,6 +72,8 @@ namespace Raygun
                             RaygunPlugin.Log.LogWarning($"Couldn't put the bought Ray Gun into the weapons-mode gear: {added.Error}");
                     }
                 }
+                // Newly bought: drawn with the original's boot-up
+                RaygunBootUp.Next();
                 if (HideoutUncensored.Draw(owner))
                     Notify("Ray Gun bought and equipped.");
                 else if (owner.InShootingRange)

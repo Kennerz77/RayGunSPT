@@ -14,7 +14,7 @@ namespace Raygun
     /// loads into a chamber like a shell, but holds ten shots: each charge level is its own stackable ammo template
     /// (<see cref="RaygunIds.Cell"/>), and a shot from a cell puts the next level down straight back in its chamber. The
     /// first chamber fires until its cell is spent, then the second.
-    /// A reload can start at any time and always swaps both cells, as BO3's reload shows: the old ones are thrown out
+    /// A reload can start at any time and always swaps both cells, as the original's reload shows: the old ones are thrown out
     /// and land on the floor with their charges (an empty one is gone), to be picked up again; only full cells stack.
     /// The fullest cells are loaded first.
     /// </summary>
@@ -140,22 +140,8 @@ namespace Raygun
                     int level = RaygunIds.CellLevel(__instance._singleShotsData[i].AmmoToFire);
                     if (level < 1 || chamber < 0 || chamber >= weapon.Chambers.Length)
                         continue;
-                    // Porter's X2: the first shot of a charge leaves the cell as it was; the second spends it
-                    string key = HalfKey(weapon, chamber);
-                    int next = level - 1;
-                    if (RaygunPaP.IsInfused(weapon) && HalfSpent.Add(key))
-                        next = level;
-                    else
-                        HalfSpent.Remove(key);
-                    if (next < 1)
+                    if (!(Refill(weapon, chamber, level) is Ammo cell))
                         continue;
-                    Slot slot = weapon.Chambers[chamber];
-                    if (slot.ContainedItem != null || !(NewCell(next) is Ammo cell))
-                        continue;
-                    if (slot.AddWithoutRestrictions(cell).Failed)
-                        continue;
-                    // Still a live round in there: no spent shell for the reload to throw out
-                    weapon.ShellsInChambers[chamber] = null;
                     TryShowRound(__instance.Controller, cell, chamber);
                 }
                 // The shot is over: the animator's fire flag goes down now. Left up (the game lowers it later, from the
@@ -167,6 +153,32 @@ namespace Raygun
             {
                 RaygunPlugin.Log.LogError($"Ray Gun cell refill failed: {e}");
             }
+        }
+
+        /// <summary>
+        /// After a shot from a cell of this charge level: the next level down goes back in its (now empty) chamber,
+        /// unless that was its last charge. Porter's X2: the first shot of a charge leaves the cell as it was; the second
+        /// spends it. Used by the shooter's own game and by the copies of the gun other players see
+        /// (<see cref="RaygunObservedCells"/>), so both keep the same cells. Returns the cell put in, or null.
+        /// </summary>
+        public static Ammo Refill(Weapon weapon, int chamber, int level)
+        {
+            string key = HalfKey(weapon, chamber);
+            int next = level - 1;
+            if (RaygunPaP.IsInfused(weapon) && HalfSpent.Add(key))
+                next = level;
+            else
+                HalfSpent.Remove(key);
+            if (next < 1)
+                return null;
+            Slot slot = weapon.Chambers[chamber];
+            if (slot.ContainedItem != null || !(NewCell(next) is Ammo cell))
+                return null;
+            if (slot.AddWithoutRestrictions(cell).Failed)
+                return null;
+            // Still a live round in there: no spent shell for the reload to throw out
+            weapon.ShellsInChambers[chamber] = null;
+            return cell;
         }
 
         private static Item NewCell(int level)

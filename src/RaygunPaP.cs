@@ -42,6 +42,27 @@ namespace Raygun
         /// <summary>What the machine added to the gun's worth: its fee, which depends on the mode picked in PaP.</summary>
         public static int InfusedFeeRub => PaPApi.BonusesActive ? 500_000 : 5_000;
 
+        // Our own shot for the infused Ray Gun too, when this PaP has the option (a PaP before it throws MissingMethod)
+        public static bool OwnShotKept { get; private set; }
+
+        private static bool KeepOwnShot()
+        {
+            try
+            {
+                Keep();
+                OwnShotKept = true;
+                RaygunShotSound.UpgradedToo = true;
+            }
+            catch (MissingMethodException)
+            {
+                OwnShotKept = false;
+            }
+            return OwnShotKept;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void Keep() => PaPApi.KeepOwnShotSound(RaygunIds.Weapon);
+
         public static void Setup(Harmony harmony, GameObject host)
         {
             host.AddComponent<RaygunGlowKeeper>();
@@ -61,11 +82,18 @@ namespace Raygun
             // The dial's needle, the side vents, the knob and the switch are metal too (they share the body's material)
             foreach (string part in new[] { "knob", "switch" })
                 PaPApi.SetOriginsPartLook(part, false);
-            AudioClip shot = Wav.Load(Path.Combine(RaygunPlugin.Dir, "sounds", "ray_shot_f.wav"));
-            if (shot != null)
-                PaPApi.RegisterShotSound(RaygunIds.Weapon, shot);
-            else
-                RaygunPlugin.Log.LogWarning("Ray Gun shot sound for Pack-a-Punch missing: PaP's own plays");
+            // The Porter's X2 sounds like the plain Ray Gun (user, 2026-11-09): our own shot plays for it too and PaP
+            // adds nothing (its shot layer dropped fast shots and added its tail). An older PaP without that option
+            // gets our shot registered as its sound, as before
+            if (!KeepOwnShot())
+            {
+                AudioClip shot = Wav.Load(Path.Combine(RaygunPlugin.Dir, "sounds", "ray_shot_classic.wav"))
+                                 ?? Wav.Load(Path.Combine(RaygunPlugin.Dir, "sounds", "ray_shot_f.wav"));
+                if (shot != null)
+                    PaPApi.RegisterShotSound(RaygunIds.Weapon, shot);
+                else
+                    RaygunPlugin.Log.LogWarning("Ray Gun shot sound for Pack-a-Punch missing: PaP's own plays");
+            }
 
             // Every model PaP paints (or un-paints) gets its glow parts to match
             Type camo = AccessTools.TypeByName("PaPHideoutModule.PaPCamo");
@@ -88,6 +116,7 @@ namespace Raygun
                 // Photo models (forced) go straight back to the pool; the rest are kept right (RaygunGlowKeeper)
                 if (force == null && item != null)
                     RaygunGlowKeeper.Models[go] = item;
+                    RaygunLook.Model(go.transform);
             }
             catch (Exception e)
             {
@@ -105,6 +134,7 @@ namespace Raygun
     internal class RaygunGlowKeeper : MonoBehaviour
     {
         public static readonly Dictionary<GameObject, Item> Models = new Dictionary<GameObject, Item>();
+        private static readonly Dictionary<GameObject, string> Described = new Dictionary<GameObject, string>();
 
         /// <summary>A Ray Gun has just come out of the machine and the take prompt is up (or was).</summary>
         public static bool Awaiting;
@@ -128,6 +158,17 @@ namespace Raygun
                 {
                     bool upgraded = RaygunPaPBridge.IsInfused(pair.Value);
                     RaygunGlow.Set(pair.Key, upgraded, upgraded && RaygunPaPBridge.IsOrigins(pair.Value));
+                    if (upgraded)
+                    {
+                        string look = RaygunGlow.Describe(pair.Key);
+                        if (!Described.TryGetValue(pair.Key, out string before) || before != look)
+                        {
+                            Described[pair.Key] = look;
+                            RaygunPlugin.Log.LogInfo($"Ray Gun glow (upgraded {pair.Key.name}): {look}");
+                        }
+                    }
+                    // PaP's painted copies come and go with its camo: the fill light follows (seen ones are skipped fast)
+                    RaygunLook.Model(pair.Key.transform);
                 }
                 catch (Exception e)
                 {
@@ -223,12 +264,39 @@ namespace Raygun
             ? new Dictionary<string, Material>()
             : holder.sharedMaterials.Where(m => m != null).GroupBy(m => m.name).ToDictionary(g => g.Key, g => g.First());
 
-        // On a gun from PaP's Origins machine the tube and the sight glow deep red (as in BO2's Origins): the tube is a
+        // On a gun from PaP's Origins machine the tube and the sight glow deep red (as in the original's Origins): the tube is a
         // copy of the plain tube (its moving plasma, which RaygunPlasma animates by name) turned deep red, the sight a
         // deep red copy of the upgraded one. Named with this tag
         private const string OriginsTag = " (ori)";
         private static readonly string[] OriginsGlowParts = { "power", "reticle" };
         private static readonly Dictionary<Material, Material> OriginsCopies = new Dictionary<Material, Material>();
+
+        private static readonly MaterialPropertyBlock Probe = new MaterialPropertyBlock();
+
+        /// <summary>The tube's and the dial's materials on this model, with their glow, for the log.</summary>
+        public static string Describe(GameObject model)
+        {
+            var parts = new List<string>();
+            foreach (Renderer r in model.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r.name == Holder || r.name == PlainHolder)
+                    continue;
+                Material[] mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    Material m = mats[i];
+                    if (m == null || !(m.name.Contains("_power") || m.name.Contains("_meter")))
+                        continue;
+                    r.GetPropertyBlock(Probe, i);
+                    Color e = m.HasProperty("_EmissionColor") ? m.GetColor("_EmissionColor") : Color.clear;
+                    string block = Probe.isEmpty ? "no block" : $"block {Probe.GetColor("_EmissionColor")}";
+                    parts.Add($"{r.name}[{i}] {m.name} ({m.shader?.name}, emission {(m.IsKeywordEnabled("_EMISSION") ? "on" : "OFF")} {e}, " +
+                              $"map {(m.HasProperty("_EmissionMap") && m.GetTexture("_EmissionMap") != null ? m.GetTexture("_EmissionMap").name : "none")}, " +
+                              $"colour {(m.HasProperty("_Color") ? m.GetColor("_Color").ToString() : "-")}, {block}, renderer {(r.enabled && r.gameObject.activeInHierarchy ? "on" : "off")})");
+                }
+            }
+            return parts.Count == 0 ? "no tube or dial material found" : string.Join(" | ", parts);
+        }
 
         public static void Set(GameObject model, bool upgraded, bool origins = false)
         {

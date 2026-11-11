@@ -125,8 +125,8 @@ namespace Raygun.Editor
         }
 
         /// <summary>
-        /// The gun from its left side, muzzle to the left as EFT pictures its guns. Laid out in CoD space through the
-        /// model's root (tag_weapon): the barrel (CoD +X) along +Z, up (CoD +Z) along +Y, its left (CoD +Y) along -X.
+        /// The gun from its left side, muzzle to the left as EFT pictures its guns. Laid out in the original game space through the
+        /// model's root (tag_weapon): the barrel (the original game +X) along +Z, up (the original game +Z) along +Y, its left (the original game +Y) along -X.
         /// The fresh cell (hidden inside the gun at rest) is left out.
         /// </summary>
         private static void RenderGun(string name, Texture2D camo, bool origins = false)
@@ -134,7 +134,7 @@ namespace Raygun.Editor
             GameObject go = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(RgImporter.WeaponPrefabPath));
             try
             {
-                CodFormats.CodModel model = RgBo3.LoadModel();
+                ModelFormats.SrcModel model = RgClassic.LoadModel();
                 Transform gunRoot = go.GetComponentsInChildren<Transform>(true).First(t => t.name == model.Bones[0].Name);
                 gunRoot.SetParent(null, true);
                 gunRoot.position = Vector3.zero;

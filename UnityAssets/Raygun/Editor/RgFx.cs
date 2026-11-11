@@ -7,8 +7,8 @@ namespace Raygun.Editor
     /// <summary>
     /// The Ray Gun's bolt and impact effects, built as prefabs for raygun_fx.bundle (loaded by the client from its
     /// plugin folder): a glowing bolt drawing a bright line behind it, rings left along its path (the client emits
-    /// them, BO3 style) and a thin smoky trail, and on impact a ball of gas that bursts and splashes outward with
-    /// BO3's ray explosion sound. Green for the Ray Gun, red for Porter's X2 ("_up"). Also the pickup sound
+    /// them, classic style) and a thin smoky trail, and on impact a ball of gas that bursts and splashes outward with
+    /// The original's ray explosion sound. Green for the Ray Gun, red for Porter's X2 ("_up"). Also the pickup sound
     /// ("rg_pickup"), played when a Ray Gun is taken off the floor or out of a container.
     /// Particles use Unity's legacy particle shaders (proven in EFT).
     /// </summary>
@@ -82,7 +82,7 @@ namespace Raygun.Editor
                 Grow(trail, 3f);
                 Fade(trail, c, 0.22f);
 
-                // The line: a bright streak that chases the bolt (BO3's)
+                // The line: a bright streak that chases the bolt (the original's)
                 var line = root.AddComponent<TrailRenderer>();
                 line.sharedMaterial = lineMat;
                 line.time = 0.06f;
@@ -253,10 +253,10 @@ namespace Raygun.Editor
 
         // ---------- Pickup ----------
 
-        /// <summary>BO3's Ray Gun pickup sound (sounds_bo3\wpn\energy\raygun\pick up sound.mp3) on a 2D source.</summary>
+        /// <summary>the original's Ray Gun pickup sound (sounds_source\wpn\energy\raygun\pick up sound.mp3) on a 2D source.</summary>
         private static void BuildPickup()
         {
-            string source = Path.Combine(RgPaths.Bo3SoundDir, "wpn", "energy", "raygun", "pick up sound.mp3");
+            string source = Path.Combine(RgPaths.SourceSoundDir, "wpn", "energy", "raygun", "pick up sound.mp3");
             string asset = $"{RgPaths.Root}/Fx/rg_pickup.mp3";
             if (File.Exists(source))
             {

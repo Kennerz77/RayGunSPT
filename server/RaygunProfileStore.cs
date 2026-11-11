@@ -495,6 +495,8 @@ public class RaygunProfileStoreHook(ISptLogger<RaygunProfileStoreHook> logger) :
     public Task OnLoadAsync(CancellationToken cancellationToken)
     {
         RaygunProfileStore.LogError = message => logger.Error(message);
+        // Players who switched the Ray Gun off for normal gameplay: the Ray Guns and cells kept for them go (before anything reads them)
+        RaygunNormalGame.RemoveOff(message => logger.Info(message));
         try
         {
             new RaygunProfileStore.ProfileWritePatch().Enable();
@@ -515,6 +517,8 @@ public class RaygunProfileStoreLoader(ISptLogger<RaygunProfileStoreLoader> logge
     {
         foreach (var (id, profile) in saveServer.GetProfiles())
         {
+            if (!RaygunNormalGame.Now(id.ToString()))
+                continue; // zombies only: nothing kept to put back (RaygunNormalGame removed it at start)
             try
             {
                 string? restored = RaygunProfileStore.Restore(id, profile, jsonUtil);

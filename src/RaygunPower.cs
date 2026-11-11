@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace Raygun
@@ -22,7 +23,7 @@ namespace Raygun
         private const float Rise = 7f, Fall = 12f;
 
         private static Transform _root, _switch, _on;
-        private static readonly List<Renderer> Renderers = new List<Renderer>();
+        private static List<Renderer> Renderers = new List<Renderer>();
         private static readonly List<Material> Shared = new List<Material>();
         private static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
         private static readonly MaterialPropertyBlock Empty = new MaterialPropertyBlock();
@@ -31,13 +32,85 @@ namespace Raygun
         private static int _frame = -1;
 
         /// <summary>Once a frame, for the Ray Gun rig in the hands.</summary>
+        // One state per Ray Gun rig. It was a single shared one: with two Ray Guns in a match (each player can have one
+        // since 2026-11-09) the rigs took turns, each turn starting over, and a rig left dimmed mid boot-up kept its
+        // tube, dial and sight dark for good (user, 2026-11-10: grey after Pack-a-Punch)
+        private class State
+        {
+            public Transform Root, Switch, On;
+            public List<Renderer> Renderers = new List<Renderer>();
+            public float Level = 1f;
+            public bool Dimmed;
+            public int Frame = -1;
+        }
+
+        private static readonly Dictionary<Transform, State> States = new Dictionary<Transform, State>();
+
+        private static void Use(State s)
+        {
+            _root = s.Root;
+            _switch = s.Switch;
+            _on = s.On;
+            Renderers = s.Renderers;
+            _level = s.Level;
+            _dimmed = s.Dimmed;
+        }
+
+        private static void Keep(State s)
+        {
+            s.Root = _root;
+            s.Switch = _switch;
+            s.On = _on;
+            s.Level = _level;
+            s.Dimmed = _dimmed;
+        }
+
         public static void Update(Transform root)
         {
-            if (_frame == Time.frameCount)
+            if (root == null)
                 return;
-            _frame = Time.frameCount;
-            if (root != _root)
+            if (!States.TryGetValue(root, out State st))
+            {
+                foreach (Transform dead in States.Keys.Where(k => k == null).ToList())
+                    States.Remove(dead);
+                States[root] = st = new State();
+                Use(st);
                 Find(root);
+                // A pooled model may still carry an old dimming: its glow parts handed back to their materials
+                Apply(1f);
+                Keep(st);
+            }
+            if (st.Frame == Time.frameCount)
+                return;
+            st.Frame = Time.frameCount;
+            Use(st);
+            try
+            {
+                Step();
+            }
+            finally
+            {
+                Keep(st);
+            }
+        }
+
+        private static float _nextDescribe;
+        private static string _lastDescribed;
+
+        private static void Step()
+        {
+            // Investigating (user, 2026-11-10): the Pack-a-Punched Ray Gun's tube and dial are grey in first person only
+            if (_root != null && Time.time >= _nextDescribe)
+            {
+                _nextDescribe = Time.time + 3f;
+                string look = RaygunGlow.Describe(_root.gameObject);
+                if (look != _lastDescribed)
+                {
+                    _lastDescribed = look;
+                    RaygunPlugin.Log.LogInfo($"Ray Gun glow (first person {_root.name}, level {_level:0.00}): {look}");
+                }
+            }
+            Brighten();
             if (_switch == null || _on == null)
                 return;
 
@@ -82,6 +155,37 @@ namespace Raygun
                         Renderers.Add(r);
                         break;
                     }
+                }
+            }
+            _brightAt = -1f;
+            Brighten();
+            RaygunLook.Model(root);
+        }
+
+        // F12 "Look > Gun brightness": the body's colour lifted (the user, 2026-11-09: the Ray Gun read very dark in the
+        // dim zombies map). Each material's own colour is kept and the setting applied to it, so it never adds up.
+        private static readonly Dictionary<Material, Color> BaseColour = new Dictionary<Material, Color>();
+        private static readonly int ColorId = Shader.PropertyToID("_Color");
+        private static float _brightAt = -1f;
+
+        private static void Brighten()
+        {
+            float k = RaygunSettings.GunBrightness?.Value ?? 1f;
+            if (_root == null || Mathf.Approximately(k, _brightAt))
+                return;
+            _brightAt = k;
+            foreach (Renderer r in _root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r.name == "rg_upgraded_materials" || r.name == "rg_plain_materials")
+                    continue;
+                r.GetSharedMaterials(Shared);
+                foreach (Material m in Shared)
+                {
+                    if (m == null || IsGlow(m.name) || !m.HasProperty(ColorId))
+                        continue;
+                    if (!BaseColour.TryGetValue(m, out Color c))
+                        BaseColour[m] = c = m.GetColor(ColorId);
+                    m.SetColor(ColorId, new Color(Mathf.Clamp01(c.r * k), Mathf.Clamp01(c.g * k), Mathf.Clamp01(c.b * k), c.a));
                 }
             }
         }

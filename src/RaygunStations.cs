@@ -18,7 +18,7 @@ using UnityEngine;
 namespace Raygun
 {
     /// <summary>
-    /// The mod's own way to get the Ray Gun, no other mod needed: a chalk outline of it on a hideout wall (BO's wall
+    /// The mod's own way to get the Ray Gun, no other mod needed: a chalk outline of it on a hideout wall (the original's wall
     /// buy) sells the gun, loaded with two cells, and an ammo case beside it sells full cold fusion cells, both for
     /// roubles from the stash. A bought gun sits in its outline until the next raid; the wall offers it again on the
     /// first hideout visit after one. The two stations are root objects named <see cref="WallName"/> and
@@ -69,6 +69,38 @@ namespace Raygun
                 _raidSinceBuy = true;
         }
 
+        // The server's config.json InNormalGame: -1 not known yet, 0 off (zombies only), 1 on
+        private static volatile int _inNormalGame = -1;
+        private static volatile bool _asking;
+        private static int _askFails;
+        private static float _nextAsk;
+
+        private static void AskServer()
+        {
+            if (_inNormalGame >= 0 || _asking || Time.unscaledTime < _nextAsk)
+                return;
+            _asking = true;
+            _nextAsk = Time.unscaledTime + 5f;
+            Task.Run(() =>
+            {
+                try
+                {
+                    string reply = SPT.Common.Http.RequestHandler.PostJson("/raygun/normalgame", "{}") ?? "";
+                    // What this server start runs with ("now"); an older server without the route: on, as before
+                    _inNormalGame = reply.Replace(" ", "").Contains("\"now\":false") ? 0 : 1;
+                }
+                catch
+                {
+                    if (++_askFails >= 3)
+                        _inNormalGame = 1;
+                }
+                finally
+                {
+                    _asking = false;
+                }
+            });
+        }
+
         private void Update()
         {
             HideoutPlayerOwner owner = _owner;
@@ -78,8 +110,10 @@ namespace Raygun
                 _boxMenu.Reset();
                 return;
             }
-            // Only once the hideout's side room is open; shut again (a guest's hideout, say), the stations go quiet
-            bool open = SideRoomOpen();
+            // Only once the hideout's side room is open; shut again (a guest's hideout, say), the stations go quiet.
+            // Never while the server's InNormalGame is off (zombies only), or before it has said
+            AskServer();
+            bool open = _inNormalGame == 1 && SideRoomOpen();
             if (_wall != null && _wall.gameObject.activeSelf != open)
             {
                 _wall.gameObject.SetActive(open);
@@ -97,6 +131,7 @@ namespace Raygun
             ShowWallGun(_bought);
             _wallMenu.Tick(owner, _wall, UseDistance, WallOptions);
             _boxMenu.Tick(owner, _box, UseDistance, BoxOptions);
+            FollowBoxModel();
         }
 
         private const int SideRoomLevel = 6; // the Emergency Wall level that opens the side room
@@ -154,7 +189,7 @@ namespace Raygun
                 StationSounds.Play("purchase_accept", RaygunSettings.PurchaseVolume.Value);
                 if (what == "weapon")
                 {
-                    // BO's wall buy: the cha-ching and the gun coming off the wall together (the wall sound runs longer)
+                    // The original's wall buy: the cha-ching and the gun coming off the wall together (the wall sound runs longer)
                     StationSounds.Play("wallbuy", RaygunSettings.WallBuyVolume.Value);
                     RaygunPickup.Play();
                     _bought = true;
@@ -200,10 +235,20 @@ namespace Raygun
             }, loaded: true));
             _box = Root(BoxName, boxAt);
             // Hit area from the start, so the prompt never depends on the case model loading (or loading oddly)
-            var fallback = _box.gameObject.AddComponent<BoxCollider>();
-            fallback.center = new Vector3(0f, BoxFallbackSize.y * 0.5f, 0f);
-            fallback.size = BoxFallbackSize;
-            StartCoroutine(Model(AmmoCaseTpl, _box, model => FitCollider(_box, model)));
+            var hitGo = new GameObject("Hit");
+            hitGo.transform.SetParent(_box, false);
+            _boxHit = hitGo.AddComponent<BoxCollider>();
+            HitAtStation();
+            _boxModel = null;
+            StartCoroutine(Model(AmmoCaseTpl, _box, model =>
+            {
+                _boxModel = model;
+                model.transform.SetParent(_box, false);
+                model.transform.localPosition = Vector3.zero;
+                model.transform.localRotation = Quaternion.identity;
+                _boxHomeAt = model.transform.position;
+                FollowBoxModel(true);
+            }));
             RaygunPlugin.Log.LogInfo("Hideout stations set out");
         }
 
@@ -254,7 +299,7 @@ namespace Raygun
 
         /// <summary>
         /// A bought gun hangs inside its outline until the next raid, loaded with two cells. Just bought, it slides
-        /// slowly out of the wall as in BO; on a later visit it's simply there.
+        /// slowly out of the wall as in the original; on a later visit it's simply there.
         /// </summary>
         private void ShowWallGun(bool show)
         {
@@ -343,22 +388,52 @@ namespace Raygun
         // The ammunition case is about 0.4 x 0.2 x 0.3 m: a little roomier, standing on the floor
         private static readonly Vector3 BoxFallbackSize = new Vector3(0.5f, 0.3f, 0.4f);
 
-        private static void FitCollider(Transform root, GameObject model)
+        private BoxCollider _boxHit;
+        private GameObject _boxModel;
+        private Vector3 _boxHomeAt;
+        private float _nextFollow;
+        private bool _driftLogged;
+
+        /// <summary>The hit area at the station itself, as big as the case is expected to be.</summary>
+        private void HitAtStation()
         {
-            model.transform.SetParent(root, false);
-            model.transform.localPosition = Vector3.zero;
-            model.transform.localRotation = Quaternion.identity;
-            Bounds bounds = WorldBounds(model);
-            Vector3 centre = root.InverseTransformPoint(bounds.center);
-            bool sane = bounds.size.x > 0.1f && bounds.size.y > 0.05f && bounds.size.z > 0.1f
-                && bounds.size.x < 0.9f && bounds.size.y < 0.9f && bounds.size.z < 0.9f && centre.magnitude < 0.6f;
-            RaygunPlugin.Log.LogInfo($"Ammo box model measured {bounds.size.x:F2} x {bounds.size.y:F2} x {bounds.size.z:F2} m at {centre}: " +
-                (sane ? "used for the hit area" : "odd, the fixed hit area stays"));
-            if (!sane)
+            _boxHit.transform.localPosition = new Vector3(0f, BoxFallbackSize.y * 0.5f, 0f);
+            _boxHit.transform.rotation = Quaternion.identity;
+            _boxHit.center = Vector3.zero;
+            _boxHit.size = BoxFallbackSize;
+        }
+
+        /// <summary>
+        /// The hit area goes where the case is drawn. It's measured now and then (not once), so if anything moves the
+        /// model after it was set out, the prompt still sits on the box you can see. Odd measurements keep it at the station.
+        /// </summary>
+        private void FollowBoxModel(bool first = false)
+        {
+            if (_boxModel == null || _boxHit == null || (!first && Time.unscaledTime < _nextFollow))
                 return;
-            var box = root.gameObject.GetComponent<BoxCollider>() ?? root.gameObject.AddComponent<BoxCollider>();
-            box.center = centre;
-            box.size = bounds.size;
+            _nextFollow = Time.unscaledTime + 0.25f;
+            Bounds bounds = WorldBounds(_boxModel);
+            bool sane = bounds.size.x > 0.1f && bounds.size.y > 0.05f && bounds.size.z > 0.1f
+                && bounds.size.x < 0.9f && bounds.size.y < 0.9f && bounds.size.z < 0.9f;
+            float drift = Vector3.Distance(bounds.center, _box.TransformPoint(new Vector3(0f, BoxFallbackSize.y * 0.5f, 0f)));
+            if (first)
+                RaygunPlugin.Log.LogInfo($"Ammo box model measured {bounds.size.x:F2} x {bounds.size.y:F2} x {bounds.size.z:F2} m, " +
+                    $"{drift:F2} m from its station: " + (sane ? "used for the hit area" : "odd, the hit area stays at the station"));
+            if (!sane)
+            {
+                HitAtStation();
+                return;
+            }
+            if (!_driftLogged && Vector3.Distance(_boxModel.transform.position, _boxHomeAt) > 0.1f)
+            {
+                _driftLogged = true;
+                RaygunPlugin.Log.LogWarning($"Ammo box model moved {Vector3.Distance(_boxModel.transform.position, _boxHomeAt):F2} m from where it was set out " +
+                    $"(parent {(_boxModel.transform.parent == _box ? "kept" : "changed")}, active {_boxModel.activeInHierarchy}); the hit area follows it");
+            }
+            _boxHit.transform.position = bounds.center;
+            _boxHit.transform.rotation = Quaternion.identity;
+            _boxHit.center = Vector3.zero;
+            _boxHit.size = bounds.size;
         }
 
         /// <summary>
@@ -427,8 +502,8 @@ namespace Raygun
     }
 
     /// <summary>
-    /// The stations' BO3 sounds (sounds\*.wav beside the plugin): "purchase_accept" (the cha-ching), "wallbuy" (the gun
-    /// coming off the wall) and "deny" (refused). Played in the player's head like BO's, at their F12 volumes.
+    /// The stations' the original sounds (sounds\*.wav beside the plugin): "purchase_accept" (the cha-ching), "wallbuy" (the gun
+    /// coming off the wall) and "deny" (refused). Played in the player's head like the original's, at their F12 volumes.
     /// </summary>
     internal static class StationSounds
     {

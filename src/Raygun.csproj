@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net472</TargetFramework>
@@ -13,17 +13,22 @@
     <GamePath Condition="'$(GamePath)' == ''">D:\OTHER LAUNCHERS\BUTTERSTATE</GamePath>
     <ManagedPath>$(GamePath)\EscapeFromTarkov_Data\Managed</ManagedPath>
     <PluginOutputPath>$(GamePath)\BepInEx\plugins\Raygun</PluginOutputPath>
+    <!-- Release builds (-p:ReleaseBuild=true): F12 shows players only their settings (ReleaseMenu.cs) -->
+    <DefineConstants Condition="'$(ReleaseBuild)' == 'true'">$(DefineConstants);RELEASE</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="BepInEx" HintPath="$(GamePath)\BepInEx\core\BepInEx.dll" Private="false" />
     <Reference Include="0Harmony" HintPath="$(GamePath)\BepInEx\core\0Harmony.dll" Private="false" />
+    <Reference Include="spt-common" HintPath="$(GamePath)\BepInEx\plugins\spt\spt-common.dll" Private="false" />
     <Reference Include="spt-reflection" HintPath="$(GamePath)\BepInEx\plugins\spt\spt-reflection.dll" Private="false" />
     <Reference Include="Assembly-CSharp" HintPath="$(ManagedPath)\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="AnimationSystem.Types" HintPath="$(ManagedPath)\AnimationSystem.Types.dll" Private="false" />
     <Reference Include="Comfort" HintPath="$(ManagedPath)\Comfort.dll" Private="false" />
     <Reference Include="Comfort.Unity" HintPath="$(ManagedPath)\Comfort.Unity.dll" Private="false" />
     <Reference Include="UnityEngine" HintPath="$(ManagedPath)\UnityEngine.dll" Private="false" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(ManagedPath)\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.TextRenderingModule" HintPath="$(ManagedPath)\UnityEngine.TextRenderingModule.dll" Private="false" />
     <Reference Include="UnityEngine.IMGUIModule" HintPath="$(ManagedPath)\UnityEngine.IMGUIModule.dll" Private="false" />
     <Reference Include="UnityEngine.AnimationModule" HintPath="$(ManagedPath)\UnityEngine.AnimationModule.dll" Private="false" />
     <Reference Include="UnityEngine.AudioModule" HintPath="$(ManagedPath)\UnityEngine.AudioModule.dll" Private="false" />
@@ -47,9 +52,14 @@
       <IconFiles Include="$(MSBuildProjectDirectory)\..\icons\*.png" />
     </ItemGroup>
     <Copy SourceFiles="@(IconFiles)" DestinationFolder="$(PluginOutputPath)\icons" />
-    <!-- BO3's Ray Gun shot, registered as the Pack-a-Punched gun's fire sound -->
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\sounds_bo3\wpn\energy\raygun\plr\shot\ray_shot_f.wav" DestinationFolder="$(PluginOutputPath)\sounds" />
-    <!-- BO3's purchase sounds for the hideout wall buy and ammo box -->
+    <!-- the original's Ray Gun shot, registered as the Pack-a-Punched gun's fire sound -->
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\sounds_source\wpn\energy\raygun\plr\shot\ray_shot_f.wav" DestinationFolder="$(PluginOutputPath)\sounds" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\sounds_source\wpn\energy\raygun\plr\shot\ray_shot_mix.wav" DestinationFolder="$(PluginOutputPath)\sounds" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\sounds_source\wpn\energy\raygun\plr\shot\ray_shot_classic.wav" DestinationFolder="$(PluginOutputPath)\sounds" />
+    <!-- the original's bolt hum (the projectile loop) and the shot's flux layer (2026-11-08) -->
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\sounds_source\wpn\energy\raygun\projectile\loop\wpn_ray_loop.LL100.wav" DestinationFiles="$(PluginOutputPath)\sounds\wpn_ray_loop.wav" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\sounds_source\wpn\energy\raygun\flux\wpn_ray_flux_l.wav;$(MSBuildProjectDirectory)\..\sounds_source\wpn\energy\raygun\flux\wpn_ray_flux_r.wav" DestinationFolder="$(PluginOutputPath)\sounds" />
+    <!-- the original's purchase sounds for the hideout wall buy and ammo box -->
     <ItemGroup>
       <SoundFiles Include="$(MSBuildProjectDirectory)\..\sounds\*.wav" />
     </ItemGroup>

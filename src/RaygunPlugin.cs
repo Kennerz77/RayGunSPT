@@ -1,3 +1,4 @@
+using System.Linq;
 ﻿using BepInEx;
 using BepInEx.Logging;
 using Comfort.Common;
@@ -8,7 +9,7 @@ using UnityEngine;
 namespace Raygun
 {
     /// <summary>Client side of the Ray Gun: the cell rules, the weapon rig fix, the menu pose (F12 tuning) and the inventory pictures.</summary>
-    [BepInPlugin(PluginGuid, "Kennerz-Raygun", "1.1.3")] // Forge rule: "Username-ModName"
+    [BepInPlugin(PluginGuid, "Kenner-Raygun", "1.2.0")] // Forge rule: "Username-ModName"
     [BepInDependency("com.kennerz.paphideoutmodule", BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency(RaygunDraw.HideoutUncensoredGuid, "1.3.0")] // hard: the wall buy hands you the gun through it
     public class RaygunPlugin : BaseUnityPlugin
@@ -25,9 +26,12 @@ namespace Raygun
 
         private void Awake()
         {
+            // Release builds: F12 shows players only their own settings
+            ReleaseMenu.Install(this, d => d.Section == "1. Normal gameplay" || d.Section == "Size" || d.Section == "Volume");
             Log = Logger;
             Runner = this;
             RaygunSettings.Bind(Config);
+            RaygunNormalGame.Enable(Config, gameObject);
             RaygunSounds.Enable();
             var harmony = new HarmonyLib.Harmony(PluginGuid);
             try
@@ -49,6 +53,14 @@ namespace Raygun
             }
             try
             {
+                RaygunObservedCells.Enable(harmony);
+            }
+            catch (System.Exception e)
+            {
+                Log.LogError($"Other players' Ray Gun cell patches failed: {e}");
+            }
+            try
+            {
                 RaygunMenuPose.Enable(harmony, gameObject);
                 gameObject.AddComponent<RaygunPlasma>();
             }
@@ -64,6 +76,8 @@ namespace Raygun
                 RaygunPreview.Enable(harmony);
                 RaygunBolts.Enable(harmony);
                 RaygunPickup.Enable(harmony);
+                RaygunBootUp.Enable(harmony);
+                RaygunThirdPersonHand.Enable(harmony);
                 gameObject.AddComponent<RaygunBolts>();
             }
             catch (System.Exception e)
@@ -126,7 +140,7 @@ namespace Raygun
     {
         public const string Prefix = "6a7e5a71d9a11600000000";
         public const string Weapon = Prefix + "01";
-        public const string UpgradedName = "Porter's X2 Ray Gun"; // BO's Pack-a-Punched Ray Gun
+        public const string UpgradedName = "Porter's X2 Ray Gun"; // The original's Pack-a-Punched Ray Gun
         public const int FullCell = 10;
 
         /// <summary>The cold fusion cell with this many charges (1-10): ids ...c1 to ...ca, as the server makes them.</summary>

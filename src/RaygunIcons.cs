@@ -19,7 +19,7 @@ namespace Raygun
         private static readonly Dictionary<string, Texture2D> Images = new Dictionary<string, Texture2D>();
 
         // Bumped whenever the pictures change, so the game's disk cache of older ones (the white studio photos) is retired
-        private const int Salt = 0x52470004;
+        private const int Salt = 0x52470006; // bumped 2026-11-11: an AK picture had been cached under the Ray Gun's key on BUTTERSTATE2 (FikaTest1)
 
         public static void Enable(Harmony harmony)
         {

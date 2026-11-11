@@ -19,9 +19,9 @@ public record ModMetadata : IModMetadata
 {
     public string ModGuid { get; init; } = "com.kennerz.raygun"; // same GUID as the client plugin (Forge rule)
     public string Name { get; init; } = "Raygun";
-    public string Author { get; init; } = "Kennerz";
+    public string Author { get; init; } = "Kenner";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new("1.1.3");
+    public SemanticVersioning.Version Version { get; init; } = new("1.2.0");
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.0");
     public List<string>? Incompatibilities { get; init; }
     /// <summary>Hideout Uncensored provides weapons in the hideout, where the wall buy is (the client depends on it too).</summary>
@@ -72,7 +72,7 @@ internal static class RaygunIds
     public const string WeaponBundle = "weapon_raygun_container.bundle";
     public const string CellBundle = "mag_raygun_cell.bundle";
 
-    public const int CellCharges = 10; // two cells, one per chamber: BO's 20-shot Ray Gun
+    public const int CellCharges = 10; // two cells, one per chamber: the original's 20-shot Ray Gun
     public const int CellStack = 6;
 
     public static bool IsOurs(string? templateId) => templateId != null && templateId.StartsWith(Prefix);
@@ -95,8 +95,10 @@ public record RaygunConfig
         string path = Path.Combine(Path.GetDirectoryName(typeof(RaygunConfig).Assembly.Location)!, "config.json");
         try
         {
-            if (File.Exists(path))
-                return JsonSerializer.Deserialize<RaygunConfig>(File.ReadAllText(path)) ?? new();
+            RaygunConfig config = File.Exists(path) ? JsonSerializer.Deserialize<RaygunConfig>(File.ReadAllText(path)) ?? new() : new();
+            // Written back so settings added in a newer version show up
+            File.WriteAllText(path, JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true }));
+            return config;
         }
         catch (Exception e)
         {
@@ -194,15 +196,15 @@ public class RaygunItemLoader(
         gun.BaseMalfunctionChance = 0;
         gun.AllowOverheat = false;
 
-        // No EFT recoil: the kick is BO3's fire animation
+        // No EFT recoil: the kick is the original's fire animation
         gun.RecoilForceUp = 0;
         gun.RecoilForceBack = 0;
         gun.RecoilCamera = 0;
         if (gun.WeaponRecoilSettings != null)
             gun.WeaponRecoilSettings.Enable = false;
-        // Held trigger keeps firing (client RaygunAuto) at the pace of BO3's shot animation
-        gun.BFirerate = 120;
-        gun.SingleFireRate = 120;
+        // Held trigger keeps firing (client RaygunAuto) at the pace of the original's shot animation
+        gun.BFirerate = 415; // The original full auto: a shot every ~0.145 s (120 shots in the user's clip, 2026-11-08; was 225)
+        gun.SingleFireRate = 415;
 
         foreach (TemplateItem item in cells.Append(weapon))
             items[item.Id] = item;

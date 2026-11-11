@@ -33,14 +33,14 @@ namespace Raygun
         public static void Bind(ConfigFile settings)
         {
             Choice = settings.Bind("Size", "Size", GunSize.Default, new ConfigDescription(
-                "Default: smaller, fitted to sit like EFT's own guns. Large: BO3's full size, as the gun first shipped."));
+                "Default: smaller, fitted to sit like EFT's own guns. Large: full size, as the gun first shipped. Classic: placed and turned like the classic view of it."));
             // While tuning, the fit sliders are in the mod's own config (F12). Otherwise they live in a config nothing
             // ever saves, set from the size choice
             ConfigFile config = TuningMenu ? settings : new ConfigFile(Path.Combine(BepInEx.Paths.ConfigPath, RaygunPlugin.PluginGuid + ".fit.unsaved"), false) { SaveOnConfigSet = false };
 
             int order = 1000;
             const string size = "1. Gun size";
-            Size = config.Bind(size, "Size", 0.95f, new ConfigDescription("The gun's size in your hands and on the menu character (1 = BO3 size). The hands stay on it.",
+            Size = config.Bind(size, "Size", 0.95f, new ConfigDescription("The gun's size in your hands and on the menu character (1 = full size). The hands stay on it.",
                 new AcceptableValueRange<float>(0.25f, 1f), Attributes(order--)));
             config.Bind(size, "Quick sizes", "", new ConfigDescription("Snap the size.", null, new ConfigurationManagerAttributes
             {
@@ -51,8 +51,8 @@ namespace Raygun
             _centre = Bind(config, size, "Size centre", new Vector3(0f, 0f, 0f), 20f, "Where the gun shrinks towards, from the right hand (cm right, up, forward).", ref order);
 
             const string view = "2. View position";
-            _view = Bind(config, view, "Gun", new Vector3(-0.2817f, 0.9859f, -0.3756f), 15f, "The gun and both hands together, in first person (cm right, up, forward).", ref order);
-            _viewTurn = Bind(config, view, "Gun turn", new Vector3(4.5070f, -5.0705f, 0f), 45f, "The gun's tilt from the hip (degrees pitch, yaw, roll). Eases out while aiming.", ref order, Turn);
+            _view = Bind(config, view, "Gun", new Vector3(-0.2817f, 0.9859f, -0.3756f), 40f, "The gun and both hands together, in first person (cm right, up, forward).", ref order);
+            _viewTurn = Bind(config, view, "Gun turn", new Vector3(4.5070f, -5.0705f, 0f), 90f, "The gun's tilt from the hip (degrees pitch, yaw, roll). Eases out while aiming.", ref order, Turn);
 
             const string right = "3. Right hand";
             _right = Bind(config, right, "Hand", new Vector3(0.8451f, -2.7700f, -1.6901f), 10f, "The right hand on the gun (cm right, up, forward).", ref order);
@@ -73,7 +73,8 @@ namespace Raygun
             HoldDraw = config.Bind(left, "Hold the draw offsets", false, new ConfigDescription("Tuning: keeps the draw extras on all the time, to see them standing still.", null, Attributes(order--)));
 
             const string aim = "5. Aiming";
-            _aim = Bind(config, aim, "Eye", new Vector3(0f, 0.8451f, 0f), 10f, "The eye while aiming, from the sight line (cm right, up, forward). Back (minus) shows more of the gun.", ref order);
+            // On the sight line (the user, 2026-10-31): raised 0.85 cm, the sight sat under the screen's centre while aiming
+            _aim = Bind(config, aim, "Eye", Vector3.zero, 10f, "The eye while aiming, from the sight line (cm right, up, forward). Back (minus) shows more of the gun.", ref order);
 
             const string menu = "6. Third person";
             MenuSize = config.Bind(menu, "Size", (float)Size.DefaultValue, new ConfigDescription("The gun's size on the menu character.",
@@ -102,21 +103,75 @@ namespace Raygun
                 [_menuTurn] = _menuTurn.Default,
                 [_menuLeft] = _menuLeft.Default,
             };
+            // The original: the view matched to the original's own (2026-11-08, tuned live against the user's the original footage)
+            Classic = new Dictionary<Slider3, Vector3>
+            {
+                [_view] = ClassicView,
+                [_viewTurn] = ClassicTurn,
+                [_menuShift] = _menuShift.Default,
+                [_menuTurn] = _menuTurn.Default,
+                [_menuLeft] = _menuLeft.Default,
+                [_right] = _right.Default,
+                [_rightTurn] = _rightTurn.Default,
+            };
             Choice.SettingChanged += (_, __) => ApplyChoice();
             if (!TuningMenu)
                 ApplyChoice();
         }
 
-        private static Dictionary<Slider3, Vector3> Large;
+        private static Dictionary<Slider3, Vector3> Large, Classic;
 
-        /// <summary>The fit for the chosen size: Default is the sliders' defaults, Large the fit the gun first shipped with.</summary>
+        // The the original choice's numbers (set by the live tuning)
+        private static readonly Vector3 ClassicView = new Vector3(-0.2817f, 0.9859f, -0.3756f), ClassicTurn = new Vector3(4.5070f, -5.0705f, 0f);
+        private const float ClassicSize = 0.95f;
+
+        /// <summary>The fit for the chosen size: Default is the sliders' defaults, Large the fit the gun first shipped with, the original's view.</summary>
         private static void ApplyChoice()
         {
-            bool large = Choice.Value == GunSize.Large;
-            Size.Value = large ? 1f : (float)Size.DefaultValue;
-            MenuSize.Value = large ? 1f : (float)MenuSize.DefaultValue;
+            GunSize c = Choice.Value;
+            Size.Value = c == GunSize.Large ? 1f : c == GunSize.Classic ? ClassicSize : (float)Size.DefaultValue;
+            MenuSize.Value = c == GunSize.Large ? 1f : (float)MenuSize.DefaultValue;
             foreach (Slider3 s in All)
-                s.Set(!large ? s.Default : Large.TryGetValue(s, out Vector3 v) ? v : Vector3.zero);
+                s.Set(c == GunSize.Default ? s.Default
+                    : c == GunSize.Large ? (Large.TryGetValue(s, out Vector3 v) ? v : Vector3.zero)
+                    : (Classic.TryGetValue(s, out Vector3 b) ? b : s.Default));
+        }
+
+        // ---------- Live tuning (dev): BepInEx/config/raygun_fit_live.txt, read every half second while it exists ----------
+        // Lines: "view x y z" (cm right, up, forward), "turn p y r" (degrees), "size s". Nothing happens without the file.
+        private static float _nextLive;
+        private static System.DateTime _liveStamp;
+
+        public static void LiveTick()
+        {
+            if (UnityEngine.Time.unscaledTime < _nextLive)
+                return;
+            _nextLive = UnityEngine.Time.unscaledTime + 0.5f;
+            string file = Path.Combine(BepInEx.Paths.ConfigPath, "raygun_fit_live.txt");
+            if (!File.Exists(file))
+                return;
+            System.DateTime stamp = File.GetLastWriteTimeUtc(file);
+            if (stamp == _liveStamp)
+                return;
+            _liveStamp = stamp;
+            try
+            {
+                foreach (string raw in File.ReadAllLines(file))
+                {
+                    string[] p = raw.Trim().Split(new[] { ' ', '	' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (p.Length < 2)
+                        continue;
+                    float F(int i) => float.Parse(p[i], System.Globalization.CultureInfo.InvariantCulture);
+                    if (p[0] == "view" && p.Length >= 4) _view.Set(new Vector3(F(1), F(2), F(3)));
+                    else if (p[0] == "turn" && p.Length >= 4) _viewTurn.Set(new Vector3(F(1), F(2), F(3)));
+                    else if (p[0] == "size") Size.Value = F(1);
+                }
+                RaygunPlugin.Log.LogInfo($"[fit live] view {_view}, turn {_viewTurn}, size {Size.Value:0.00}");
+            }
+            catch (Exception e)
+            {
+                RaygunPlugin.Log.LogWarning($"[fit live] couldn't read {file}: {e.Message}");
+            }
         }
 
         // ---------- Reading the fit ----------
@@ -505,6 +560,7 @@ namespace Raygun
     {
         Default,
         Large,
+        Classic,
     }
 
     /// <summary>Read by BepInEx's Configuration Manager (F12) by name: entry order, visibility and custom drawers.</summary>
@@ -519,6 +575,10 @@ namespace Raygun
     /// <summary>Puts models that stopped being fitted back to their own size and pose.</summary>
     internal class RaygunFitKeeper : MonoBehaviour
     {
-        private void Update() => RaygunFit.Restore();
+        private void Update()
+        {
+            RaygunFit.Restore();
+            RaygunFit.LiveTick();
+        }
     }
 }

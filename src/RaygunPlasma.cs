@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Raygun
 {
     /// <summary>
-    /// The cell tube's plasma moves: its glow (BO3's grey noise, tinted green in the bundle) slides along and around
+    /// The cell tube's plasma moves: its glow (the original's grey noise, tinted green in the bundle) slides along and around
     /// the tube and pulses. Every Ray Gun shares the tube's material, so moving that material moves every tube at once;
     /// copies the game makes of it (named "... (Instance)") are found too.
     /// </summary>
@@ -18,16 +18,11 @@ namespace Raygun
         // A second, slower wobble across the tube so the drift never looks like a straight conveyor
         private const float WobbleAmount = 0.06f, WobbleHz = 0.23f;
 
-        private readonly List<(Material mat, Color glow)> _tubes = new List<(Material, Color)>();
-        private float _nextScan;
+        private static List<(Material mat, Color glow)> _tubes => RaygunLook.Tubes;
 
         private void Update()
         {
-            if (Time.unscaledTime >= _nextScan)
-            {
-                _nextScan = Time.unscaledTime + 2f;
-                Scan();
-            }
+            RaygunLook.Tick();
             if (_tubes.Count == 0)
                 return;
             float t = Time.time;
@@ -44,16 +39,6 @@ namespace Raygun
                 // Standard samples the emission map with the main texture's tiling and offset
                 mat.SetTextureOffset("_MainTex", offset);
                 mat.SetColor("_EmissionColor", glow * pulse);
-            }
-        }
-
-        private void Scan()
-        {
-            foreach (Material mat in Resources.FindObjectsOfTypeAll<Material>())
-            {
-                if (mat == null || !mat.name.StartsWith(Material) || _tubes.Any(x => x.mat == mat))
-                    continue;
-                _tubes.Add((mat, mat.GetColor("_EmissionColor")));
             }
         }
     }

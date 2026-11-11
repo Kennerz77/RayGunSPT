@@ -16,6 +16,23 @@ namespace Raygun.Editor
     /// </summary>
     public static class RgController
     {
+        /// <summary>Hands states entered with a short crossfade (seconds) instead of the base gun's hard cut.</summary>
+        private static readonly Dictionary<string, float> BlendInto = new Dictionary<string, float>
+        {
+            ["FIRE"] = 0.05f,
+        };
+
+        /// <summary>
+        /// Hands transitions that leave early with a blend (from, to) -> (exit time 0..1, blend seconds). The shot hands
+        /// over to the idle a third of the way in (the refire comes on the idle: RaygunAuto), the rest of the recoil
+        /// blending back over the idle instead of being played at 3.4x (the user, 2026-11-08: snappy, choppy).
+        /// FIRE is 14 frames (0.467 s) at 1.4x: 0.47 of it = 0.157 s, the old full-shot time, so the rate stays.
+        /// </summary>
+        private static readonly Dictionary<(string, string), (float exit, float blend)> ExitEarly = new Dictionary<(string, string), (float, float)>
+        {
+            [("FIRE", "IDLE")] = (0.47f, 0.12f),
+        };
+
         private const int SoundHash = 1554795451;
 
         /// <param name="sounds">
@@ -88,7 +105,7 @@ namespace Raygun.Editor
                     AnimatorState state = sm.AddState(stateName, new Vector3(250 * (si % 6), 80 * (si / 6), 0));
                     states[stateName] = state;
 
-                    // Hands: our BO1 clips (EFT's speeds were tuned to the Saiga's clip lengths, ours play as authored).
+                    // Hands: our the original clips (EFT's speeds were tuned to the Saiga's clip lengths, ours play as authored).
                     // LActions: the idle pose, masked to the left arm, so door/loot gestures keep the hand where it was.
                     // The gun-part layers (selector, hammer, stock, malfunction) animate bones the Ray Gun doesn't use.
                     if (hands)
@@ -166,7 +183,22 @@ namespace Raygun.Editor
                         foreach (object C in T.Get("conditions").Arr())
                             tr.AddCondition(Mode(C.Str("mode")), C.Num("threshold"), C.Str("param"));
 
-                        // Consecutive pieces of one BO1 animation: carry on from the exact last frame, no blend
+                        if (hands && to != null && tr.hasExitTime && ExitEarly.TryGetValue((S.Str("name"), to), out var early))
+                        {
+                            tr.exitTime = early.exit;
+                            tr.duration = early.blend;
+                            tr.hasFixedDuration = true;
+                        }
+
+                        // A shot blends in instead of cutting: the fire clip kicks the gun 6 cm back in one frame, which at
+                        // full-auto speed read as a hard cut to each shot (the user, 2026-11-08)
+                        if (hands && to != null && BlendInto.TryGetValue(to, out float blend))
+                        {
+                            tr.duration = blend;
+                            tr.hasFixedDuration = true;
+                        }
+
+                        // Consecutive pieces of one the original animation: carry on from the exact last frame, no blend
                         if (hands && to != null && contiguous.Contains((S.Str("name"), to)))
                         {
                             if (tr.hasExitTime)
@@ -256,7 +288,7 @@ namespace Raygun.Editor
                 foreach (object e in coll.Get("_animationEvents").Arr())
                 {
                     if (ours != null && e.Str("_functionName") == "Sound")
-                        continue; // timed to the vanilla clip; ours follow BO3's notetracks
+                        continue; // timed to the vanilla clip; ours follow the original's notetracks
                     object p = e.Get("Parameter");
                     list._animationEvents.Add(new AnimatorControllerStaticData_AnimationEvent
                     {

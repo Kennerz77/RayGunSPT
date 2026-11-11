@@ -7,7 +7,7 @@ using UnityEngine;
 namespace Raygun
 {
     /// <summary>
-    /// BO3's Ray Gun pickup sound, when the player picks a Ray Gun up off the ground. Not for any other way it changes
+    /// The original's Ray Gun pickup sound, when the player picks a Ray Gun up off the ground. Not for any other way it changes
     /// hands: bought, taken out of a container, moved about the inventory. The game's own loot item hears its item
     /// leave the world (the pickup), so that's the moment.
     /// </summary>

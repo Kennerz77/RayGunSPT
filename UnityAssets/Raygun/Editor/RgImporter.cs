@@ -1,11 +1,11 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using EFT;
-using Raygun.CodFormats;
+using Raygun.ModelFormats;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -14,8 +14,8 @@ using Object = UnityEngine.Object;
 namespace Raygun.Editor
 {
     /// <summary>
-    /// Builds the Ray Gun's prefabs from BO3's HD model and viewmodel animations (Greyhound exports; no Blender/FBX):
-    /// weapon_raygun (EFT's weapon rig with the gun model, BO3 clips and the rebuilt Saiga controller),
+    /// Builds the Ray Gun's prefabs from the original's HD model and viewmodel animations (Greyhound exports; no Blender/FBX):
+    /// weapon_raygun (EFT's weapon rig with the gun model, the original clips and the rebuilt Saiga controller),
     /// weapon_raygun_container (WeaponPrefab, sound player and the other EFT components the game reads), and the
     /// cold fusion cell magazine (the cell mesh, split off the gun: EFT shows the magazine item in mod_magazine).
     /// </summary>
@@ -32,25 +32,27 @@ namespace Raygun.Editor
         private const string Anims = "vm_raygun_t7_";
 
         /// <summary>
-        /// Which BO3 animation (and frame range, 30 fps) plays in each of the sawed-off MP-43's Hands states. BO3's one
+        /// Which the original animation (and frame range, 30 fps) plays in each of the sawed-off MP-43's Hands states. The original's one
         /// reload is split at its own notes (open 13, old cell out 31, new cell in 55, close 102, end 115) over the
         /// break-action's pieces: START opens, THROW tosses the old cells (EFT ejects them on its ShellEject event),
-        /// IN seats the new ones, END closes. The first raise is the inspect. States without a BO3 counterpart use the idle.
+        /// IN seats the new ones, END closes. The first raise is the inspect. States without a the original counterpart use the idle.
         /// </summary>
         private static readonly Dictionary<string, (string anim, int first, int last, bool loop)> HandsMap =
             new Dictionary<string, (string, int, int, bool)>
             {
                 // EFT lets the next shot or reload start only as the idle loop comes round: a short loop keeps the
-                // gun responsive. BO3's full breathing idle plays as the long-idle fidget.
+                // gun responsive. The original's full breathing idle plays as the long-idle fidget.
                 ["IDLE"] = (Anims + "idle", 0, 9, true),
                 ["TOO IDLE"] = (Anims + "idle", 0, 999, true),
                 ["SPAWN"] = (Anims + "pullout", 0, 0, false),
-                // Every draw is BO3's first raise (the cell pushed home, with its sound)
-                ["OUT TO IDLE"] = (Anims + "first_raise", 0, 999, false),
+                // A plain draw is the original's pullout; the original's first raise (the cell pushed home, with its sound) only when the
+                // gun is newly in the hands: OUT TO IDLE ARM, picked by the RgBootUp bool (AddBootUpChoice, RaygunBootUp)
+                ["OUT TO IDLE"] = (Anims + "pullout", 0, 999, false),
                 ["OUT TO IDLE ARM"] = (Anims + "first_raise", 0, 999, false),
                 ["IDLE TO OUT"] = (Anims + "putaway", 0, 999, false),
                 // Padded at the start: EFT starts the shot state a fifth of the way in, which skipped the fins' spin
-                ["FIRE"] = (FirePadded, 0, 999, false),
+                // From frame 2: the original's first two frames are still, so the kick comes with the shot
+                ["FIRE"] = (FirePadded, 2, 999, false),
                 // An empty trigger is only the click: no shot animation, no kick
                 ["DRY FIRE"] = (Anims + "idle", 0, 4, false),
                 // Reload: open, toss the old cells, seat the new ones, close
@@ -85,16 +87,49 @@ namespace Raygun.Editor
 
         /// <summary>The fire animation with still frames in front (see HandsMap's FIRE).</summary>
         private const string FirePadded = "rg_firepadded";
-        private const int FirePad = 4;
+        private const int FirePad = 0; // was 4: the held frames then the whip read as snappy and slowed the cycle (the user, 2026-11-08)
 
-        /// <summary>How many times slower than BO3 the fins (tag_gear_animate) spin back on a shot.</summary>
+        /// <summary>How many times slower than the original the fins (tag_gear_animate) spin back on a shot.</summary>
         private const float FinSlowdown = 3.5f;
 
+        /// <summary>How much of the original's shot kick is kept (1 = all), and how many smoothing passes spread its one-frame snap.</summary>
+        private const float KickScale = 0.65f;
+        private const int KickSmoothPasses = 2;
+
+        /// <summary>
+        /// The shot softened (the user, 2026-11-08: still snappy and choppy at full auto): the original's fire throws the gun 6 cm
+        /// back and ~9 degrees in ONE frame, and at full auto every shot restarts that snap from near rest. Each pass
+        /// averages every frame with its neighbours (the snap spread over about three frames), then every frame is
+        /// pulled towards the first (the whole kick smaller). Arms and gun move together, so the hands stay on it; the
+        /// fins (tag_gear_animate) keep their own spin.
+        /// </summary>
+        private static SrcAnim Softened(SrcAnim anim, float scale, int passes)
+        {
+            var frames = anim.Frames.Select(f => (SrcPose[])f.Clone()).ToList();
+            for (int pass = 0; pass < passes; pass++)
+            {
+                var next = new List<SrcPose[]>(frames.Count) { frames[0] };
+                for (int k = 1; k < frames.Count - 1; k++)
+                    next.Add(LerpFrame(frames[k], LerpFrame(frames[k - 1], frames[k + 1], 0.5f), 0.5f));
+                if (frames.Count > 1)
+                    next.Add(frames[frames.Count - 1]);
+                frames = next;
+            }
+            SrcPose[] rest = frames[0];
+            frames = frames.Select(f => LerpFrame(rest, f, scale)).ToList();
+            // The fins as the original has them
+            for (int i = 0; i < anim.Parts.Count; i++)
+                if (anim.Parts[i].IndexOf("gear", StringComparison.OrdinalIgnoreCase) >= 0)
+                    for (int k = 0; k < frames.Count; k++)
+                        frames[k][i] = anim.Frames[k][i];
+            return new SrcAnim { FrameRate = anim.FrameRate, Parts = anim.Parts, Frames = frames };
+        }
+
         /// <summary><paramref name="anim"/> with its first frame held for <paramref name="pad"/> frames in front.</summary>
-        private static CodAnim Padded(CodAnim anim, int pad)
+        private static SrcAnim Padded(SrcAnim anim, int pad)
         {
             var frames = Enumerable.Repeat(anim.Frames[0], pad).Concat(anim.Frames).ToList();
-            return new CodAnim { FrameRate = anim.FrameRate, Parts = anim.Parts, Frames = frames };
+            return new SrcAnim { FrameRate = anim.FrameRate, Parts = anim.Parts, Frames = frames };
         }
 
         // ---------- The cell check (inspect) ----------
@@ -107,14 +142,14 @@ namespace Raygun.Editor
         private const int Blend = 8, LookFrames = 50;
 
         /// <summary>
-        /// The cell check, from BO3's reload: open the lid, the second cell comes up out of the gun into the left hand
+        /// The cell check, from the original's reload: open the lid, the second cell comes up out of the gun into the left hand
         /// (the cell-in movement played backwards), the hand turns it over to look at it, it goes back in, the lid
         /// closes. The first cell stays seated throughout; the old cell the reload throws away is never seen.
         /// Returns the animation, its frame extras and its sound notes (frame, our sound event).
         /// </summary>
-        private static (CodAnim anim, Func<int, RgRetarget.Extras> extras, List<(int, string)> notes) BuildCellInspect(CodAnim reload)
+        private static (SrcAnim anim, Func<int, RgRetarget.Extras> extras, List<(int, string)> notes) BuildCellInspect(SrcAnim reload)
         {
-            var frames = new List<CodPose[]>();
+            var frames = new List<SrcPose[]>();
             var notes = new List<(int, string)>();
             for (int f = 0; f <= LidOpen; f++)
                 frames.Add(reload.Frames[f]);
@@ -136,7 +171,7 @@ namespace Raygun.Editor
             notes.Add((frames.Count - 1, "RgClose"));
             for (int f = CellSeated + 1; f <= Math.Min(LidClosed, reload.Frames.Count - 1); f++)
                 frames.Add(reload.Frames[f]);
-            var anim = new CodAnim { FrameRate = reload.FrameRate, Parts = reload.Parts, Frames = frames };
+            var anim = new SrcAnim { FrameRate = reload.FrameRate, Parts = reload.Parts, Frames = frames };
 
             var hold = new HashSet<string> { CellBones[0] };
             var group = new HashSet<string> { CellBones[1] };
@@ -155,26 +190,26 @@ namespace Raygun.Editor
         }
 
         /// <summary>A frame part-way between two (positions lerped, axes slerped).</summary>
-        private static CodPose[] LerpFrame(CodPose[] a, CodPose[] b, float t)
+        private static SrcPose[] LerpFrame(SrcPose[] a, SrcPose[] b, float t)
         {
-            var result = new CodPose[a.Length];
+            var result = new SrcPose[a.Length];
             for (int i = 0; i < a.Length; i++)
             {
                 Quaternion qa = Rot(a[i]), qb = Rot(b[i]), q = Quaternion.Slerp(qa, qb, t);
                 Vector3 pa = new Vector3(a[i].Pos.X, a[i].Pos.Y, a[i].Pos.Z), pb = new Vector3(b[i].Pos.X, b[i].Pos.Y, b[i].Pos.Z);
                 Vector3 pos = Vector3.Lerp(pa, pb, t), x = q * Vector3.right, y = q * Vector3.up, z = q * Vector3.forward;
-                result[i] = new CodPose
+                result[i] = new SrcPose
                 {
-                    Pos = new CodVec { X = pos.x, Y = pos.y, Z = pos.z },
-                    AxisX = new CodVec { X = x.x, Y = x.y, Z = x.z },
-                    AxisY = new CodVec { X = y.x, Y = y.y, Z = y.z },
-                    AxisZ = new CodVec { X = z.x, Y = z.y, Z = z.z },
+                    Pos = new SrcVec { X = pos.x, Y = pos.y, Z = pos.z },
+                    AxisX = new SrcVec { X = x.x, Y = x.y, Z = x.z },
+                    AxisY = new SrcVec { X = y.x, Y = y.y, Z = y.z },
+                    AxisZ = new SrcVec { X = z.x, Y = z.y, Z = z.z },
                 };
             }
             return result;
         }
 
-        private static Quaternion Rot(CodPose p) =>
+        private static Quaternion Rot(SrcPose p) =>
             Quaternion.LookRotation(new Vector3(p.AxisZ.X, p.AxisZ.Y, p.AxisZ.Z), new Vector3(p.AxisY.X, p.AxisY.Y, p.AxisY.Z));
 
         /// <summary>
@@ -188,10 +223,19 @@ namespace Raygun.Editor
             return new RgRetarget.Extras { Push = new Vector3(0.01f, 0.01f, 0.07f) * w };
         }
 
-        /// <summary>Playback speed of some Hands states (none yet: BO3's own timings).</summary>
+        /// <summary>Playback speed of some Hands states (none yet: the original's own timings).</summary>
         private static readonly Dictionary<string, float> StateSpeeds = new Dictionary<string, float>
         {
-            // The shot plays at BO3's own pace (as first ported): the fins' spin and the kick in full
+            // The shot plays at the original's own pace (as first ported): the fins' spin and the kick in full
+            // The original fires every ~0.27 s (the user's video, 2026-11-07: 225 a minute): the 0.63 s padded shot fits that pace
+            // 2.3 was too snappy (the user's in-game video): smoother, still well inside the original's ~0.27 s between shots
+            // because a new shot restarts the state
+            // 2026-11-08: the original full auto is a shot every ~0.145 s (the user's clip): the held trigger refires as the shot
+            // finishes, so the shot plays at 3.4 (was 1.6, ~0.31 s)
+            // 2026-11-08 (2): 3.4 squeezed the kick and its recovery into the 0.145 s between shots: snappy and choppy.
+            // Now the shot plays near the original's own pace and hands over to the idle early with a blend (RgController
+            // ExitEarly), so the refire comes as quick as before while the gun eases back smoothly
+            ["FIRE"] = 1.4f,
         };
 
         /// <summary>
@@ -216,7 +260,7 @@ namespace Raygun.Editor
         };
 
         /// <summary>
-        /// BO3's sound notes ("sndnt#alias") and the sound each plays: (our event, clip). States playing a range of an
+        /// The original's sound notes ("sndnt#alias") and the sound each plays: (our event, clip). States playing a range of an
         /// animation with notes get exactly those sounds instead of the Saiga's.
         /// </summary>
         private static readonly Dictionary<string, (string sound, string clip)> SoundAliases = new Dictionary<string, (string, string)>
@@ -228,7 +272,7 @@ namespace Raygun.Editor
             ["wpn_ray_reload_close"] = ("RgClose", "wpn_ray_reload_close"),
         };
 
-        /// <summary>Sounds BO3's notes don't have, per animation (frame, our event, clip).</summary>
+        /// <summary>Sounds the original's notes don't have, per animation (frame, our event, clip).</summary>
         private static readonly Dictionary<string, (int frame, string sound, string clip)[]> ExtraNotes = new Dictionary<string, (int, string, string)[]>();
 
         /// <summary>Sound notes per animation, read from the animations as they load (frame, our sound event).</summary>
@@ -243,16 +287,68 @@ namespace Raygun.Editor
         // A state can leave before its clip ends (EFT's transitions use exit times), so late notes are pulled in
         private const float LatestNote = 0.88f;
 
+        /// <summary>
+        /// The draw is picked by the "RgBootUp" bool, set by the client as EFT starts a draw (RaygunBootUp): every way
+        /// into OUT TO IDLE (the pullout) gets a twin into OUT TO IDLE ARM (the original's first raise) taken when the bool is on.
+        /// </summary>
+        private static void AddBootUpChoice(AnimatorController controller)
+        {
+            const string param = "RgBootUp";
+            if (!controller.parameters.Any(p => p.name == param))
+                controller.AddParameter(param, AnimatorControllerParameterType.Bool);
+            int twins = 0;
+            foreach (AnimatorControllerLayer layer in controller.layers)
+            {
+                AnimatorStateMachine sm = layer.stateMachine;
+                AnimatorState plain = sm.states.Select(c => c.state).FirstOrDefault(st => st.name == "OUT TO IDLE");
+                AnimatorState boot = sm.states.Select(c => c.state).FirstOrDefault(st => st.name == "OUT TO IDLE ARM");
+                if (plain == null || boot == null)
+                    continue;
+                foreach (ChildAnimatorState from in sm.states)
+                    foreach (AnimatorStateTransition t in from.state.transitions.Where(t => t.destinationState == plain).ToArray())
+                    {
+                        Twin(t, from.state.AddTransition(boot), param);
+                        twins++;
+                    }
+                foreach (AnimatorStateTransition t in sm.anyStateTransitions.Where(t => t.destinationState == plain).ToArray())
+                {
+                    Twin(t, sm.AddAnyStateTransition(boot), param);
+                    twins++;
+                }
+            }
+            Debug.Log($"[Raygun] Boot-up draw: {twins} way(s) into OUT TO IDLE twinned to OUT TO IDLE ARM on {param}");
+        }
+
+        private static void Twin(AnimatorStateTransition t, AnimatorStateTransition copy, string param)
+        {
+            copy.hasExitTime = t.hasExitTime;
+            copy.exitTime = t.exitTime;
+            copy.duration = t.duration;
+            copy.offset = t.offset;
+            copy.hasFixedDuration = t.hasFixedDuration;
+            copy.interruptionSource = t.interruptionSource;
+            copy.orderedInterruption = t.orderedInterruption;
+            copy.canTransitionToSelf = t.canTransitionToSelf;
+            foreach (AnimatorCondition c in t.conditions)
+                copy.AddCondition(c.mode, c.threshold, c.parameter);
+            copy.AddCondition(AnimatorConditionMode.If, 0f, param);
+            t.AddCondition(AnimatorConditionMode.IfNot, 0f, param);
+        }
+
         private static Dictionary<string, List<(float, string)>> StateSounds(Dictionary<string, (string anim, int first, int last, bool loop)> map,
             Dictionary<string, int> lastFrame)
         {
-            var result = new Dictionary<string, List<(float, string)>>();
+            var result = new Dictionary<string, List<(float, string)>>
+            {
+                // The plain pullout plays no sound (the user, 2026-11-07): only the first raise boots up with its own
+                ["OUT TO IDLE"] = new List<(float, string)>(),
+            };
             foreach (var (state, (anim, first, last, _)) in map)
             {
                 if (!Notetracks.TryGetValue(anim, out var notes))
                     continue;
                 int span = Math.Max(1, last - first);
-                // An empty list still replaces the Saiga's sounds: only BO3's own play during the reload. A note on
+                // An empty list still replaces the Saiga's sounds: only the original's own play during the reload. A note on
                 // the frame where one piece hands over to the next belongs to the next (it played in both)
                 int end = lastFrame[anim];
                 result[state] = notes.Where(n => n.frame >= first && (n.frame < last || last == end))
@@ -283,9 +379,9 @@ namespace Raygun.Editor
             RgPaths.EnsureDirs();
             var warnings = new List<string>();
 
-            // BO3's HD Ray Gun; BO1's arms rig (same bone names) gives the hierarchy above the arms
-            CodModel gun = RgBo3.LoadModel();
-            CodModel bind = CodModel.Load(Path.Combine(RgPaths.ModelDir, "am_t5_thundergun.xmodel_bin"));
+            // The original's HD Ray Gun; the original's arms rig (same bone names) gives the hierarchy above the arms
+            SrcModel gun = RgClassic.LoadModel();
+            SrcModel bind = SrcModel.Load(Path.Combine(RgPaths.ModelDir, "am_t5_thundergun.xmodel_bin"));
             Debug.Log($"[Raygun] Gun model: {gun.Bones.Count} bones, {gun.Vertices.Count} verts, {gun.Faces.Count} faces, {gun.Materials.Count} materials");
 
             Dictionary<string, AudioClip> sounds = ImportSounds();
@@ -295,7 +391,7 @@ namespace Raygun.Editor
             try
             {
                 Transform weapon = rig["weapon"];
-                // The gun model's root (tag_weapon) faces the way the CoD identity pose does in prefab space: forward +Z, up +Y
+                // The gun model's root (tag_weapon) faces the way the the original game identity pose does in prefab space: forward +Z, up +Y
                 var jgun = new GameObject(gun.Bones[0].Name).transform;
                 jgun.SetParent(weapon, false);
                 jgun.gameObject.layer = weapon.gameObject.layer;
@@ -309,16 +405,16 @@ namespace Raygun.Editor
                 BuildGunMeshes(gun, gunBones, materials);
                 BuildGoldOverlay(gun, gunBones, materials);
 
-                var anims = new Dictionary<string, CodAnim>();
+                var anims = new Dictionary<string, SrcAnim>();
                 Notetracks.Clear();
-                // The fins spin back on a shot over two frames in BO3: too quick to read (user, 2026-10-27)
-                RgBo3.Slower.Clear();
-                RgBo3.Slower[(Anims + "fire", "tag_gear_animate")] = FinSlowdown;
-                CodAnim Anim(string n)
+                // The fins spin back on a shot over two frames in the original: too quick to read (user, 2026-10-27)
+                RgClassic.Slower.Clear();
+                RgClassic.Slower[(Anims + "fire", "tag_gear_animate")] = FinSlowdown;
+                SrcAnim Anim(string n)
                 {
-                    if (anims.TryGetValue(n, out CodAnim a))
+                    if (anims.TryGetValue(n, out SrcAnim a))
                         return a;
-                    a = anims[n] = RgBo3.LoadAnim(n, gun, bind, out var notes);
+                    a = anims[n] = RgClassic.LoadAnim(n, gun, bind, out var notes);
                     var noteSounds = new List<(int, string)>();
                     foreach (var (frame, note) in notes.Where(x => x.note.StartsWith("sndnt#")))
                     {
@@ -338,7 +434,7 @@ namespace Raygun.Editor
                 var (cellInspect, inspectExtras, inspectNotes) = BuildCellInspect(Anim(Anims + "reload"));
                 anims[CellInspect] = cellInspect;
                 Notetracks[CellInspect] = inspectNotes;
-                anims[FirePadded] = Padded(Anim(Anims + "fire"), FirePad);
+                anims[FirePadded] = Softened(Padded(Anim(Anims + "fire"), FirePad), KickScale, KickSmoothPasses);
 
                 var retarget = new RgRetarget(root.transform, rig, gun, gunBones, jgunLocal, bind, Anim(Anims + "idle"));
                 Debug.Log($"[Raygun] View space offset: {retarget.Offset}, shoulders moved {retarget.ShoulderShifts}");
@@ -364,7 +460,7 @@ namespace Raygun.Editor
                 var handsClips = new Dictionary<string, AnimationClip>();
                 foreach (var (state, (anim, first, last, loop)) in HandsMap)
                 {
-                    CodAnim a = Anim(anim);
+                    SrcAnim a = Anim(anim);
                     int f0 = Math.Min(first, a.Frames.Count - 1), f1 = Math.Min(last, a.Frames.Count - 1);
                     Ease.TryGetValue(state, out var ease);
                     bool inspect = InspectStates.Contains(state);
@@ -395,6 +491,7 @@ namespace Raygun.Editor
                     Math.Min(kv.Value.last, Anim(kv.Value.anim).Frames.Count - 1), kv.Value.loop));
                 AnimatorController controller = RgController.Build(ControllerPath, root.transform, handsClips, idle,
                     StateSounds(resolved, anims.ToDictionary(kv => kv.Key, kv => kv.Value.Frames.Count - 1)), Contiguous(resolved), StateSpeeds);
+                AddBootUpChoice(controller);
                 AddGunCollider(weapon, jgun);
                 AddUpgradedMaterials(gun, jgun, materials);
                 Transform sight = AddSightMarker(gun, gunBones);
@@ -407,7 +504,7 @@ namespace Raygun.Editor
                     aimCam.localPosition = new Vector3(s.x, s.y + SightEyeDistance, s.z);
                 }
 
-                // The cells are part of the gun model (BO3 animates them through the reload), so the rounds EFT
+                // The cells are part of the gun model (the original animates them through the reload), so the rounds EFT
                 // shows in the two chambers, and the fired one EFT moves to a shell port, stay out of sight
                 foreach (string slot in new[] { "patron_in_weapon_000", "patron_in_weapon_001", "patron_in_weapon", "shellport", "shellport_000", "shellport_001" })
                 {
@@ -460,14 +557,14 @@ namespace Raygun.Editor
 
         // ---------- Gun model ----------
 
-        private static Dictionary<string, Transform> BuildGunSkeleton(CodModel gun, Transform jgun)
+        private static Dictionary<string, Transform> BuildGunSkeleton(SrcModel gun, Transform jgun)
         {
             var bones = new Dictionary<string, Transform> { [gun.Bones[0].Name] = jgun };
             Quaternion[] world = gun.Bones.Select(b => RgSpace.Rot(b.Rest)).ToArray();
             Vector3[] pos = gun.Bones.Select(b => RgSpace.Pos(b.Rest.Pos)).ToArray();
             for (int i = 1; i < gun.Bones.Count; i++)
             {
-                CodBone b = gun.Bones[i];
+                SrcBone b = gun.Bones[i];
                 var t = new GameObject(b.Name).transform;
                 t.SetParent(bones[gun.Bones[b.Parent].Name], false);
                 t.gameObject.layer = jgun.gameObject.layer;
@@ -493,7 +590,7 @@ namespace Raygun.Editor
         private static float _bx0, _bx1, _bz0, _bz1;
         private static bool _boundsKnown;
 
-        private static void KnownBounds(CodModel gun)
+        private static void KnownBounds(SrcModel gun)
         {
             if (_boundsKnown)
                 return;
@@ -501,13 +598,13 @@ namespace Raygun.Editor
             var skip = new HashSet<int>(CellBones.Select(gun.BoneIndex));
             _bx0 = _bz0 = float.MaxValue;
             _bx1 = _bz1 = float.MinValue;
-            foreach (CodFace f in gun.Faces)
+            foreach (SrcFace f in gun.Faces)
             {
                 if (skip.Contains(FaceBone(gun, f)))
                     continue;
-                foreach (CodCorner c in f.Corners)
+                foreach (SrcCorner c in f.Corners)
                 {
-                    CodVec p = gun.Vertices[c.Vertex].Pos;
+                    SrcVec p = gun.Vertices[c.Vertex].Pos;
                     _bx0 = Mathf.Min(_bx0, p.X); _bx1 = Mathf.Max(_bx1, p.X);
                     _bz0 = Mathf.Min(_bz0, p.Z); _bz1 = Mathf.Max(_bz1, p.Z);
                 }
@@ -520,7 +617,7 @@ namespace Raygun.Editor
         private static Texture2D _bodyColours;
         private static string _bodyColoursPath;
 
-        private static bool IsRedFace(CodFace f, Material body)
+        private static bool IsRedFace(SrcFace f, Material body)
         {
             string path = AssetDatabase.GetAssetPath(body.GetTexture("_MainTex"));
             if (_bodyColours == null || _bodyColoursPath != path)
@@ -541,13 +638,13 @@ namespace Raygun.Editor
             return red * 2 >= total;
         }
 
-        private static int Region(CodModel gun, CodFace f)
+        private static int Region(SrcModel gun, SrcFace f)
         {
             KnownBounds(gun);
             float x = 0f, z = 0f, ny = 0f;
-            foreach (CodCorner c in f.Corners)
+            foreach (SrcCorner c in f.Corners)
             {
-                CodVec p = gun.Vertices[c.Vertex].Pos;
+                SrcVec p = gun.Vertices[c.Vertex].Pos;
                 x += p.X / 3f;
                 z += p.Z / 3f;
                 ny += c.Normal.Y / 3f;
@@ -569,11 +666,11 @@ namespace Raygun.Editor
         /// The cells' faces use copies of the gun's materials that Pack-a-Punch never paints (it skips the alpha-test
         /// queue up): a cell keeps its own look in an upgraded gun and loose.
         /// </summary>
-        private static IEnumerable<CodFace> CellFaces(CodModel gun, Dictionary<int, Material> materials)
+        private static IEnumerable<SrcFace> CellFaces(SrcModel gun, Dictionary<int, Material> materials)
         {
             var cellBones = new HashSet<int>(CellBones.Select(gun.BoneIndex));
             int needle = gun.BoneIndex(NeedleBone);
-            foreach (CodFace f in gun.Faces)
+            foreach (SrcFace f in gun.Faces)
             {
                 int faceBone = FaceBone(gun, f);
                 bool isNeedle = faceBone == needle;
@@ -594,7 +691,7 @@ namespace Raygun.Editor
                         AssetDatabase.CreateAsset(splitCopy, splitPath);
                         materials[split] = splitCopy;
                     }
-                    yield return new CodFace { Object = f.Object, Material = split, Corners = f.Corners };
+                    yield return new SrcFace { Object = f.Object, Material = split, Corners = f.Corners };
                     continue;
                 }
                 // The dial's needle likewise keeps its own look (black on Porter's X2, see AddUpgradedMaterials)
@@ -610,12 +707,12 @@ namespace Raygun.Editor
                     AssetDatabase.CreateAsset(copy, path);
                     materials[index] = copy;
                 }
-                yield return new CodFace { Object = f.Object, Material = index, Corners = f.Corners };
+                yield return new SrcFace { Object = f.Object, Material = index, Corners = f.Corners };
             }
         }
 
         /// <summary>The model is rigid (one bone per vertex): a plain mesh per bone, no skinning.</summary>
-        private static void BuildGunMeshes(CodModel gun, Dictionary<string, Transform> bones, Dictionary<int, Material> materials)
+        private static void BuildGunMeshes(SrcModel gun, Dictionary<string, Transform> bones, Dictionary<int, Material> materials)
         {
             foreach (var group in CellFaces(gun, materials).ToList().GroupBy(f => FaceBone(gun, f)))
             {
@@ -636,7 +733,7 @@ namespace Raygun.Editor
         /// of the body material that Pack-a-Punch never paints: on Porter's X2 the camo covers the body but the gold
         /// shows through. Only the body faces whose texture area holds some gold, a hair proud of the surface.
         /// </summary>
-        private static void BuildGoldOverlay(CodModel gun, Dictionary<string, Transform> bones, Dictionary<int, Material> materials)
+        private static void BuildGoldOverlay(SrcModel gun, Dictionary<string, Transform> bones, Dictionary<int, Material> materials)
         {
             int plastic = gun.Materials.FindIndex(m => m.Name.EndsWith("_plastic"));
             if (plastic < 0 || !(materials[plastic].GetTexture("_MainTex") is Texture2D albedo))
@@ -655,7 +752,7 @@ namespace Raygun.Editor
             int w = tex.width;
             Object.DestroyImmediate(tex);
 
-            bool Gold(CodFace f)
+            bool Gold(SrcFace f)
             {
                 float u0 = f.Corners.Min(c => c.U), u1 = f.Corners.Max(c => c.U);
                 float v0 = f.Corners.Min(c => 1f - c.V), v1 = f.Corners.Max(c => 1f - c.V);
@@ -678,7 +775,7 @@ namespace Raygun.Editor
             var skip = new HashSet<int>(CellBones.Select(gun.BoneIndex)) { gun.BoneIndex(NeedleBone) };
             int count = 0;
             foreach (var group in gun.Faces.Where(f => f.Material == plastic && !skip.Contains(FaceBone(gun, f)) && Gold(f))
-                         .Select(f => new CodFace { Object = f.Object, Material = GoldMaterial, Corners = f.Corners }).GroupBy(f => FaceBone(gun, f)))
+                         .Select(f => new SrcFace { Object = f.Object, Material = GoldMaterial, Corners = f.Corners }).GroupBy(f => FaceBone(gun, f)))
             {
                 string boneName = gun.Bones[group.Key].Name;
                 Mesh mesh = BuildMesh(gun, group.ToList(), group.Key, $"{RgPaths.WeaponName}_{boneName}_gold", out _);
@@ -713,10 +810,10 @@ namespace Raygun.Editor
         /// <summary>How far behind the ring sight (metres) the aim camera sits.</summary>
         private const float SightEyeDistance = 0.2f;
 
-        private static Transform AddSightMarker(CodModel gun, Dictionary<string, Transform> bones)
+        private static Transform AddSightMarker(SrcModel gun, Dictionary<string, Transform> bones)
         {
             int reticle = gun.Materials.FindIndex(m => m.Name.EndsWith("_reticle"));
-            List<CodFace> faces = gun.Faces.Where(f => f.Material == reticle).ToList();
+            List<SrcFace> faces = gun.Faces.Where(f => f.Material == reticle).ToList();
             if (reticle < 0 || faces.Count == 0)
             {
                 Debug.LogWarning("[Raygun] No reticle faces: no sight marker");
@@ -744,10 +841,10 @@ namespace Raygun.Editor
         private static readonly Vector3 HoopCentreCm = new Vector3(-5.3f, 0f, 13.55f);
 
         /// <summary>"rg_hoop" in the rear hoop's opening: aiming looks through it at the ring sight.</summary>
-        private static void AddHoopMarker(CodModel gun, Dictionary<string, Transform> bones)
+        private static void AddHoopMarker(SrcModel gun, Dictionary<string, Transform> bones)
         {
             const float cmToInch = 1f / 2.54f;
-            Vector3 centre = RgSpace.Pos(new CodVec { X = HoopCentreCm.x * cmToInch, Y = HoopCentreCm.y * cmToInch, Z = HoopCentreCm.z * cmToInch });
+            Vector3 centre = RgSpace.Pos(new SrcVec { X = HoopCentreCm.x * cmToInch, Y = HoopCentreCm.y * cmToInch, Z = HoopCentreCm.z * cmToInch });
             Transform bone = bones[gun.Bones[0].Name];
             var marker = new GameObject("rg_hoop").transform;
             marker.SetParent(bone, false);
@@ -762,7 +859,7 @@ namespace Raygun.Editor
         /// The Pack-a-Punched glow materials ("..._up") on a switched-off renderer under the gun, so they're in the
         /// bundle; the client swaps them in on an upgraded gun by name.
         /// </summary>
-        private static void AddUpgradedMaterials(CodModel gun, Transform jgun, Dictionary<int, Material> materials)
+        private static void AddUpgradedMaterials(SrcModel gun, Transform jgun, Dictionary<int, Material> materials)
         {
             // The needle in black (user, 2026-10-27): its own copies darkened, so the camo never reaches it
             IEnumerable<Material> needles = materials.Values.Where(m => m.name.StartsWith(NeedlePrefix)).Distinct().Select(m =>
@@ -823,14 +920,14 @@ namespace Raygun.Editor
             box.enabled = false;
         }
 
-        private static int FaceBone(CodModel gun, CodFace f)
+        private static int FaceBone(SrcModel gun, SrcFace f)
         {
             var votes = f.Corners.Select(c => gun.Vertices[c.Vertex].Weights.OrderByDescending(w => w.weight).First().bone).ToList();
             return votes.GroupBy(v => v).OrderByDescending(g => g.Count()).First().Key;
         }
 
         /// <summary>Faces into a mesh in the bone's local space, one submesh per material.</summary>
-        private static Mesh BuildMesh(CodModel gun, List<CodFace> faces, int bone, string name, out List<int> materialOrder)
+        private static Mesh BuildMesh(SrcModel gun, List<SrcFace> faces, int bone, string name, out List<int> materialOrder)
         {
             Quaternion inv = Quaternion.Inverse(RgSpace.Rot(gun.Bones[bone].Rest));
             Vector3 origin = RgSpace.Pos(gun.Bones[bone].Rest.Pos);
@@ -840,14 +937,14 @@ namespace Raygun.Editor
             var unique = new Dictionary<(int, Vector3, Vector2), int>();
             var submeshes = new Dictionary<int, List<int>>();
 
-            foreach (CodFace f in faces)
+            foreach (SrcFace f in faces)
             {
                 if (!submeshes.TryGetValue(f.Material, out List<int> tris))
                     submeshes[f.Material] = tris = new List<int>();
                 var corner = new int[3];
                 for (int c = 0; c < 3; c++)
                 {
-                    CodCorner k = f.Corners[c];
+                    SrcCorner k = f.Corners[c];
                     Vector3 n = (inv * RgSpace.Dir(k.Normal)).normalized;
                     var uv = new Vector2(k.U, 1f - k.V);
                     var key = (k.Vertex, n, uv);
@@ -904,10 +1001,10 @@ namespace Raygun.Editor
         // ---------- Cold fusion cell ----------
 
         /// <summary>The cold fusion cell item model: the gun's own cell geometry (tag_battery_1_animate) on its own.</summary>
-        private static void BuildCell(CodModel gun, Dictionary<int, Material> materials, string path)
+        private static void BuildCell(SrcModel gun, Dictionary<int, Material> materials, string path)
         {
             int boneIndex = gun.BoneIndex(CellBones[0]);
-            List<CodFace> faces = CellFaces(gun, materials).Where(f => FaceBone(gun, f) == boneIndex).ToList();
+            List<SrcFace> faces = CellFaces(gun, materials).Where(f => FaceBone(gun, f) == boneIndex).ToList();
             string name = Path.GetFileNameWithoutExtension(path);
             Mesh mesh = BuildMesh(gun, faces, boneIndex, $"{name}_mesh", out List<int> mats);
             if (mesh == null)
@@ -970,7 +1067,10 @@ namespace Raygun.Editor
             var root = new GameObject(RgPaths.ContainerName);
             try
             {
-                AudioClip[] shot = { sounds["ray_shot_f"] };
+                // The original plays the shot's front and its surround echo together (the echo is the cascading fade): mixed into one
+                // The shot itself is played by the client (RaygunShotSound: whole and overlapping, as the original); EFT's banks
+                // stay silent, or it would play twice (and EFT cuts each shot short at the original's pace)
+                AudioClip[] shot = { sounds["silence"] };
                 SoundBank body = BuildBank("raygun_fire", 300f, shot);
                 SoundBank tail = BuildBank("raygun_tail", 300f, new[] { sounds["silence"] });
                 SoundBank bodySilenced = BuildBank("raygun_fire_silenced", 130f, shot);
@@ -1034,7 +1134,7 @@ namespace Raygun.Editor
                 }
                 player.MainSounds = player.MainSounds ?? new List<WeaponSoundPlayer_SoundElement>();
                 foreach (WeaponSoundPlayer_SoundElement e in player.MainSounds)
-                    e.SoundClips = new List<AudioClip> { sounds["ray_shot_f"] };
+                    e.SoundClips = new List<AudioClip> { sounds["silence"] };
                 // Semi-auto: the whole shot plays (as an "automatic" weapon EFT loops the body and cuts it for the tail)
                 player.Non_auto = 1;
 
@@ -1048,7 +1148,7 @@ namespace Raygun.Editor
             }
         }
 
-        /// <summary>BO3 Ray Gun foley for each of EFT's weapon sound events.</summary>
+        /// <summary>the original Ray Gun foley for each of EFT's weapon sound events.</summary>
         private static string FoleyFor(string eventName, out float volume)
         {
             volume = 1f;
@@ -1099,12 +1199,12 @@ namespace Raygun.Editor
         // ---------- Sounds ----------
 
         /// <summary>
-        /// BO3's Ray Gun sounds (pulled out of the game's sound banks by C:\Git\99_Tools\bo3_sab_extract.py into
-        /// sounds_bo3\), each named after its file. A file in sounds_custom named like a sound replaces it.
+        /// The original's Ray Gun sounds (pulled out of the game's sound banks by our sound bank extractor into
+        /// sounds_source\), each named after its file. A file in sounds_custom named like a sound replaces it.
         /// </summary>
         private static Dictionary<string, AudioClip> ImportSounds()
         {
-            var sources = new List<string>(Directory.GetFiles(RgPaths.Bo3SoundDir, "*.wav", SearchOption.AllDirectories)
+            var sources = new List<string>(Directory.GetFiles(RgPaths.SourceSoundDir, "*.wav", SearchOption.AllDirectories)
                 .Where(f => f.Contains(@"\raygun\")));
 
             string silence = $"{RgPaths.Audio}/silence.wav";
@@ -1178,7 +1278,7 @@ namespace Raygun.Editor
         /// Standard (Specular setup) from Greyhound's per-material maps: _c colour, _n normal, _s specular with _g gloss
         /// in its alpha, _o occlusion, _e emissive (the cell tubes, the meter and the sight glow).
         /// </summary>
-        public static Material BuildMaterial(CodMaterial m, bool upgraded)
+        public static Material BuildMaterial(SrcMaterial m, bool upgraded)
         {
             string path = $"{RgPaths.Materials}/{m.Name}{(upgraded ? "_up" : "")}.mat";
             var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -1194,7 +1294,7 @@ namespace Raygun.Editor
             mat.DisableKeyword("_EMISSION");
             mat.renderQueue = -1;
 
-            string folder = Path.Combine(upgraded ? RgBo3.UpgModelDir : RgBo3.ModelDir, "_images", m.Name);
+            string folder = Path.Combine(upgraded ? RgClassic.UpgModelDir : RgClassic.ModelDir, "_images", m.Name);
             string albedo = FindBySuffix(folder, "_c.png");
             Finish finish = FinishOf(m.Name);
             bool redDial = upgraded && m.Name.EndsWith("_meter");
@@ -1232,7 +1332,7 @@ namespace Raygun.Editor
             }
             if (m.Name.Contains("_power"))
             {
-                // The cell tube: BO3 tints a grey plasma noise (_e) in its shader and swirls it; its _c is a lookup
+                // The cell tube: the original tints a grey plasma noise (_e) in its shader and swirls it; its _c is a lookup
                 // strip, not a colour. Standard with the noise as a green glow (a custom shader came out dark in EFT's
                 // renderer); the client mod (RaygunPlasma) scrolls and pulses it in game
                 // Plain: a darkish blue (user, 2026-10-27), deep navy between the brighter swirls
@@ -1253,6 +1353,12 @@ namespace Raygun.Editor
                 SetEmission(mat, ImportEmissive(emissive), tint * (m.Name.EndsWith("_meter") ? 0.5f : 1.6f));
             }
 
+            // The body's fill light (user, 2026-11-09: the Ray Gun read black in EFT, whose lighting gives Standard no
+            // ambient): a faint glow of its own colour map. Baked here so the bundle carries Standard's glow variant
+            // (one switched on only at runtime was stripped from the build and did nothing); the client's
+            // RaygunLook sets its level from F12 "Look > Fill light"
+            if (emissive == null && !m.Name.EndsWith("_glass") && mat.GetTexture("_MainTex") is Texture2D body)
+                SetEmission(mat, body, Color.white * 0.16f);
             if (m.Name.EndsWith("_glass"))
             {
                 // Clear over the dial and the cell window: only its shine shows, never a tint over the needle's scale
@@ -1350,7 +1456,7 @@ namespace Raygun.Editor
         private const int EmissiveSize = 1024;
 
         /// <summary>
-        /// BO3's glow maps are small (the grille sections' is 128x128) and compressed they read as a grid of pixels up
+        /// The original's glow maps are small (the grille sections' is 128x128) and compressed they read as a grid of pixels up
         /// close. Imported as a smooth copy instead: upscaled bilinearly to <see cref="EmissiveSize"/>, blurred by
         /// about one source pixel so no texel edges remain, and stored uncompressed with trilinear filtering.
         /// </summary>
@@ -1411,7 +1517,7 @@ namespace Raygun.Editor
             return result;
         }
 
-        /// <summary>How a surface reads, on top of BO3's maps: colour tint, specular scale, gloss curve and scale.</summary>
+        /// <summary>How a surface reads, on top of the original's maps: colour tint, specular scale, gloss curve and scale.</summary>
         private struct Finish
         {
             public Color Tint;
@@ -1420,7 +1526,7 @@ namespace Raygun.Editor
         }
 
         /// <summary>
-        /// The user's look (2026-10-27): the body a deeper, matte red; the silver parts shiny. BO3's bright specular
+        /// The user's look (2026-10-27): the body a deeper, matte red; the silver parts shiny. The original's bright specular
         /// map washed the red out (in the specular workflow it reflects grey over the colour), so the plastic gets a
         /// fraction of it and little gloss; the metal keeps its specular, brighter, with a lifted gloss curve.
         /// </summary>
