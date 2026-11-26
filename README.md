@@ -98,7 +98,6 @@ Delete `BepInEx\plugins\Raygun\` and `SPT_Runtime\user\mods\Raygun\`. Your profi
 ## Credits
 
 - **Ray Gun, its model, animations and sounds:** third-party game assets, exported with Greyhound. This is a free, non-commercial fan mod; all third-party assets belong to their respective owners.
-- **Arms rig** (the skeleton the first-person animations are retargeted onto): from TheAllNightFall's Thundergun port for the mod tools. That port's own credits: TheAllNightFall (weapon files, animations, sounds, textures, rigging), Humphrey (ripping the models and animations), prov3ntus, slimey, MJPW, Collie and Aszry, and the original developers.
 - **Hideout Uncensored** by trappuss ([page](https://sp-mod.com/mod/3167/hideout-uncensored), [GitHub](https://github.com/trappuss/SPT-Mods-Release)): holding the gun anywhere in the hideout, beyond the shooting range. Required; not included, install it separately.
 - Made by Kenner.
 
