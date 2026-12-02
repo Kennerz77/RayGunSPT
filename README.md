@@ -2,7 +2,7 @@
 
 The **Ray Gun** from classic zombies, in SPT. The HD model with its real first-person animations and sounds, fed by cold fusion cells, small enough for your holster, with a chalk wall buy in your hideout to get it. Pack-a-Punch it into **Porter's X2 Ray Gun**.
 
-Version 1.2.0, for **SPT 4.1.6**. Made by **Kenner**.
+Version 1.2.1, for **SPT 4.1.6**. Made by **Kenner**.
 
 **Dr K's SPZombies:** this mod is part of Kenner's zombies mode for SPT (round-based classic-style zombies, solo or co-op with Fika). On its own it works exactly as before.
 
@@ -103,6 +103,7 @@ Delete `BepInEx\plugins\Raygun\` and `SPT_Runtime\user\mods\Raygun\`. Your profi
 
 ## Changelog
 
+- **1.2.1:** the wall buy and ammo case prompts aim right with render scaling (DLSS, FSR, resampling); the Pack-a-Punch camo no longer comes out black and red; Porter's X2 shows properly in Dr K's SPZombies' menus; fewer log lines.
 - **1.2.0:** the gun is lit better in dark places; it powers up as it's drawn; Porter's X2 glows red in first person too; in Fika co-op other players see your Ray Gun's bolts, flashes and cells properly; a one-time choice to keep it for the zombies mode only; a fix for its inventory picture; the F12 menu is trimmed to Size and the volumes; part of Dr K's SPZombies.
 
 - **1.1.3:** the ammo box prompt now sits on the box itself, and other mods lying nearby no longer take it away.

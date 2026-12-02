@@ -102,6 +102,29 @@ namespace Raygun
                 harmony.Patch(apply, postfix: new HarmonyMethod(typeof(RaygunPaPBridge).GetMethod(nameof(ApplyPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
             else
                 RaygunPlugin.Log.LogWarning("PaP camo hook not found: an upgraded Ray Gun keeps its green glow");
+            // Other mods' previews (SPZombies' weapon mastery, Dr. K's Lab) paint a model as if upgraded through
+            // PaintPreview, not Apply: without this the previewed Porter's X2 kept the plain tube, sight and dial
+            // (user, 2026-11-28: "classic pap on the raygun looks so different to normal")
+            MethodInfo preview = camo == null ? null : AccessTools.Method(camo, "PaintPreview");
+            if (preview != null)
+                harmony.Patch(preview, postfix: new HarmonyMethod(typeof(RaygunPaPBridge).GetMethod(nameof(PreviewPostfix), BindingFlags.Static | BindingFlags.NonPublic)));
+        }
+
+        private static void PreviewPostfix(GameObject go, Item item, bool paint, bool origins)
+        {
+            try
+            {
+                if (go == null || (item != null && !RaygunIds.Is(item)))
+                    return;
+                // A preview's item isn't really infused: the glow keeper would put the plain glow back every check
+                RaygunGlowKeeper.Models.Remove(go);
+                RaygunGlow.Set(go, paint, paint && origins);
+                RaygunLook.Model(go.transform);
+            }
+            catch (Exception e)
+            {
+                RaygunPlugin.Log.LogWarning($"Ray Gun preview glow skipped: {e.Message}");
+            }
         }
 
         private static void ApplyPostfix(GameObject go, Item item, bool? force)
@@ -158,14 +181,13 @@ namespace Raygun
                 {
                     bool upgraded = RaygunPaPBridge.IsInfused(pair.Value);
                     RaygunGlow.Set(pair.Key, upgraded, upgraded && RaygunPaPBridge.IsOrigins(pair.Value));
-                    if (upgraded)
+                    // Once per model: the description holds the glow's pulsing emission, so "changed" was every check
+                    // (1,638 lines in one match)
+                    if (upgraded && !Described.ContainsKey(pair.Key))
                     {
                         string look = RaygunGlow.Describe(pair.Key);
-                        if (!Described.TryGetValue(pair.Key, out string before) || before != look)
-                        {
-                            Described[pair.Key] = look;
-                            RaygunPlugin.Log.LogInfo($"Ray Gun glow (upgraded {pair.Key.name}): {look}");
-                        }
+                        Described[pair.Key] = look;
+                        RaygunPlugin.Log.LogInfo($"Ray Gun glow (upgraded {pair.Key.name}): {look}");
                     }
                     // PaP's painted copies come and go with its camo: the fill light follows (seen ones are skipped fast)
                     RaygunLook.Model(pair.Key.transform);

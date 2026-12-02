@@ -72,6 +72,7 @@ namespace Raygun
             if (m == null || !Seen.Add(m))
                 return;
             string name = m.name;
+            NeutralCamoSpec(m, name);
             if (!name.StartsWith(Prefix))
                 return;
             if (name.StartsWith(TubeMaterial))
@@ -92,6 +93,30 @@ namespace Raygun
             Filled.Add(m);
             Set(m);
             RaygunPlugin.Log.LogInfo($"Ray Gun look: fill light on {name} (shader {m.shader?.name}, fill {Fill?.Value ?? 0.16f:0.00})");
+        }
+
+        private static readonly int SpecGlossMap = Shader.PropertyToID("_SpecGlossMap");
+        private static readonly int SpecColor = Shader.PropertyToID("_SpecColor");
+        private static readonly int Glossiness = Shader.PropertyToID("_Glossiness");
+
+        /// <summary>
+        /// A PaP-painted copy of the Ray Gun's body (default camo, not Origins): PaP swaps the colour map for the camo but
+        /// keeps the body's own spec map, the original's deep red. In Unity's Standard (Specular) shader a strong coloured
+        /// spec also darkens the colour under it, so the camo came out black and red, nothing like the other guns' (user,
+        /// 2026-11-26). A plain glossy grey spec instead, as PaP gives the game's own guns.
+        /// </summary>
+        private static void NeutralCamoSpec(Material m, string name)
+        {
+            if (!name.Contains("(115)") || name.Contains("(ori)") || name.Contains("(orm)") || !name.Contains("zmb_raygun")
+                || !m.HasProperty(SpecGlossMap))
+                return;
+            m.SetTexture(SpecGlossMap, null);
+            m.DisableKeyword("_SPECGLOSSMAP");
+            if (m.HasProperty(SpecColor))
+                m.SetColor(SpecColor, new Color(0.3f, 0.3f, 0.33f, 1f));
+            if (m.HasProperty(Glossiness))
+                m.SetFloat(Glossiness, 0.8f);
+            RaygunPlugin.Log.LogInfo($"Ray Gun look: neutral camo spec on {name}");
         }
 
         private static void Set(Material m)

@@ -100,14 +100,16 @@ namespace Raygun
         private static void Step()
         {
             // Investigating (user, 2026-11-10): the Pack-a-Punched Ray Gun's tube and dial are grey in first person only
+            // Once per first-person model: the description holds the pulsing emission, so it "changed" on nearly
+            // every check
             if (_root != null && Time.time >= _nextDescribe)
             {
                 _nextDescribe = Time.time + 3f;
-                string look = RaygunGlow.Describe(_root.gameObject);
-                if (look != _lastDescribed)
+                string key = _root.GetInstanceID().ToString();
+                if (key != _lastDescribed)
                 {
-                    _lastDescribed = look;
-                    RaygunPlugin.Log.LogInfo($"Ray Gun glow (first person {_root.name}, level {_level:0.00}): {look}");
+                    _lastDescribed = key;
+                    RaygunPlugin.Log.LogInfo($"Ray Gun glow (first person {_root.name}, level {_level:0.00}): {RaygunGlow.Describe(_root.gameObject)}");
                 }
             }
             Brighten();

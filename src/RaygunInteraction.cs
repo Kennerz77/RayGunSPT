@@ -111,7 +111,10 @@ namespace Raygun
                 return false;
 
             Transform player = ((Component)owner.HideoutPlayer).transform;
-            Ray ray = camera.ScreenPointToRay(new Vector3(Screen.width * 0.5f, Screen.height * 0.5f));
+            // The camera's own middle (viewport), not the screen's: with EFT's render scale (resampling, DLSS, FSR) the camera
+            // draws fewer pixels than the screen has, and the screen's middle aimed the ray up and right of the crosshair
+            // (a player's prompts showed while looking at the floor, 2026-11-26)
+            Ray ray = camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
             int count = Physics.RaycastNonAlloc(ray, _hits, distance, ~0, QueryTriggerInteraction.Ignore);
 
             // The station's own collider, if the ray hits it; anything else only counts if it's clearly in front (another
