@@ -103,6 +103,7 @@ Delete `BepInEx\plugins\Raygun\` and `SPT_Runtime\user\mods\Raygun\`. Your profi
 
 ## Changelog
 
+- **1.2.2:** no longer looks washed out on zombies maps; a Fika headless server no longer gets the first-start window.
 - **1.2.1:** the wall buy and ammo case prompts aim right with render scaling (DLSS, FSR, resampling); the Pack-a-Punch camo no longer comes out black and red; Porter's X2 shows properly in Dr K's SPZombies' menus; fewer log lines.
 - **1.2.0:** the gun is lit better in dark places; it powers up as it's drawn; Porter's X2 glows red in first person too; in Fika co-op other players see your Ray Gun's bolts, flashes and cells properly; a one-time choice to keep it for the zombies mode only; a fix for its inventory picture; the F12 menu is trimmed to Size and the volumes; part of Dr K's SPZombies.
 

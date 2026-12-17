@@ -149,6 +149,10 @@ namespace Raygun
 
         private static bool Fika => BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("com.fika.core");
 
+        // A Fika headless host has nobody at its screen: never ask there. The window would hold the menu's input
+        // with no one to answer it; the headless profile keeps the server's default (2026-12-16).
+        private static bool Headless => BepInEx.Bootstrap.Chainloader.PluginInfos.ContainsKey("com.fika.headless");
+
         private static string RestartLine => Fika
             ? " once the game and the server have restarted (co-op: the host restarts the server)."
             : " after you restart the game and the server.";
@@ -158,6 +162,8 @@ namespace Raygun
 
         private void Update()
         {
+            if (Headless)
+                return;
             if (!_known && !_asking && Time.unscaledTime >= _nextAsk && AtMainMenu)
             {
                 _nextAsk = Time.unscaledTime + 5f;
@@ -203,6 +209,8 @@ namespace Raygun
 
         private void OnGUI()
         {
+            if (Headless)
+                return;
             bool up = _confirm || _drawer == this && Prompt.Showing;
             if (!up)
                 return;

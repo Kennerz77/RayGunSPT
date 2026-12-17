@@ -32,6 +32,13 @@ namespace Raygun
         private static readonly int EmissionMap = Shader.PropertyToID("_EmissionMap");
         private static float _nextFullLook;
 
+        // A scene that gives Unity's standard look something to mirror (the zombies core does, on its maps) already lights
+        // the gun: the whole fill on top of that washed it out next to the other wonder weapons (user, 2026-12-14)
+        private const float LitShare = 0.2f;
+        private static bool _lit;
+
+        private static bool SceneLit => RenderSettings.reflectionIntensity > 0.05f && RenderSettings.customReflectionTexture != null;
+
         public static void Bind(ConfigFile config)
         {
             Fill = config.Bind("Look", "Fill light", 0.34f, new ConfigDescription(
@@ -56,6 +63,11 @@ namespace Raygun
         /// <summary>Now and then: every loaded material (copies EFT makes, models we never saw).</summary>
         public static void Tick()
         {
+            if (_lit != SceneLit)
+            {
+                _lit = !_lit;
+                Reapply();
+            }
             if (Time.unscaledTime < _nextFullLook)
                 return;
             _nextFullLook = Time.unscaledTime + 20f;
@@ -121,7 +133,7 @@ namespace Raygun
 
         private static void Set(Material m)
         {
-            float k = Fill?.Value ?? 0.34f;
+            float k = (Fill?.Value ?? 0.34f) * (_lit ? LitShare : 1f);
             if (k <= 0.001f)
             {
                 m.DisableKeyword("_EMISSION");
